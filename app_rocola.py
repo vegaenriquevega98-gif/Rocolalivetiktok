@@ -125,14 +125,32 @@ def conectar_sheets():
 
 ws = conectar_sheets()
 
-# Caché de 4 segundos: reduce el consumo a máximo 15 lecturas/minuto (evita error 429)
-@st.cache_data(ttl=4, show_spinner=False)
-def leer_registros_cacheados() -> list[dict]:
-    return ws.get_all_records()
+if "ultimo_respaldo_datos" not in st.session_state:
+    st.session_state.ultimo_respaldo_datos = []
+if "ultimo_ts_lectura" not in st.session_state:
+    st.session_state.ultimo_ts_lectura = 0.0
+if "pausa_cuota_hasta" not in st.session_state:
+    st.session_state.pausa_cuota_hasta = 0.0
 
-def limpiar_cache_y_recargar():
-    leer_registros_cacheados.clear()
-    st.rerun()
+def obtener_datos_seguros(forzar: bool = False) -> list[dict]:
+    """Lee Google Sheets máximo 1 vez cada 8s y conserva el último estado si hay error 429."""
+    ahora = time.time()
+    if ahora < st.session_state.pausa_cuota_hasta:
+        return st.session_state.ultimo_respaldo_datos
+
+    if not forzar and (ahora - st.session_state.ultimo_ts_lectura) < 8.0:
+        return st.session_state.ultimo_respaldo_datos
+
+    try:
+        datos = ws.get_all_records()
+        st.session_state.ultimo_respaldo_datos = datos
+        st.session_state.ultimo_ts_lectura = ahora
+        return datos
+    except Exception as e:
+        if "429" in str(e):
+            # Si Google pide pausa, esperar 20 segundos sin bloquear la música actual
+            st.session_state.pausa_cuota_hasta = ahora + 20.0
+        return st.session_state.ultimo_respaldo_datos
 
 def obtener_clave_gemini() -> str:
     for clave in ("GEMINI_API_KEY", "gemini_api_key", "GOOGLE_API_KEY"):
@@ -232,24 +250,26 @@ if "inicio_reproduccion" not in st.session_state:
 def avanzar_siguiente_cancion(df: pd.DataFrame, motivo="reproducida"):
     if df.empty:
         return
-    sonando = df[df["estado"] == "sonando"]
-    for _, row in sonando.iterrows():
-        celda = ws.find(str(row["id"]), in_column=1)
-        if celda:
-            ws.update_cell(celda.row, 9, motivo)
+    try:
+        # Calcular fila exacta en Google Sheets (+2 por encabezado y base 0) sin hacer ws.find() extra
+        sonando = df[df["estado"] == "sonando"]
+        for idx in sonando.index:
+            ws.update_cell(int(idx) + 2, 9, motivo)
 
-    en_cola = df[df["estado"] == "en_cola"].copy()
-    if not en_cola.empty:
-        en_cola["es_vip"] = en_cola["vip"].astype(str).str.upper() == "SI"
-        en_cola = en_cola.sort_values(by=["es_vip", "timestamp"], ascending=[False, True])
-        siguiente = en_cola.iloc[0]
-        celda_sig = ws.find(str(siguiente["id"]), in_column=1)
-        if celda_sig:
-            ws.update_cell(celda_sig.row, 9, "sonando")
+        en_cola = df[df["estado"] == "en_cola"].copy()
+        if not en_cola.empty:
+            en_cola["es_vip"] = en_cola["vip"].astype(str).str.upper() == "SI"
+            en_cola = en_cola.sort_values(by=["es_vip", "timestamp"], ascending=[False, True])
+            siguiente_idx = en_cola.index[0]
+            siguiente = en_cola.iloc[0]
+            ws.update_cell(int(siguiente_idx) + 2, 9, "sonando")
             st.session_state.cancion_actual_id = str(siguiente["id"])
             st.session_state.inicio_reproduccion = time.time()
 
-    leer_registros_cacheados.clear()
+        st.session_state.ultimo_ts_lectura = 0.0
+    except Exception as e:
+        if "429" in str(e):
+            st.session_state.pausa_cuota_hasta = time.time() + 20.0
 
 # ---------------- PANEL LATERAL DEL DJ ----------------
 with st.sidebar:
@@ -294,14 +314,16 @@ with st.sidebar:
     skips_necesarios = st.number_input("Votos !skip para saltar", min_value=1, max_value=50, value=3)
 
     if st.button("⏭️ Siguiente Pista Ahora", type="primary", use_container_width=True):
-        avanzar_siguiente_cancion(pd.DataFrame(leer_registros_cacheados()), motivo="saltada_dj")
-        limpiar_cache_y_recargar()
+        avanzar_siguiente_cancion(pd.DataFrame(obtener_datos_seguros(forzar=True)), motivo="saltada_dj")
+        st.rerun()
 
     if st.button("🗑️ Limpiar Cola", use_container_width=True):
         ws.clear()
         ws.append_row(ENCABEZADOS_12)
         st.session_state.cancion_actual_id = None
-        limpiar_cache_y_recargar()
+        st.session_state.ultimo_respaldo_datos = []
+        st.session_state.ultimo_ts_lectura = 0.0
+        st.rerun()
 
 st.markdown(f"""
 <div class="cmd-banner">
@@ -311,12 +333,7 @@ st.markdown(f"""
 </div>
 """, unsafe_allow_html=True)
 
-# Una única lectura cacheada compartida por toda la pantalla
-try:
-    datos_base = leer_registros_cacheados()
-except Exception:
-    datos_base = []
-
+datos_base = obtener_datos_seguros(forzar=False)
 df_base = pd.DataFrame(datos_base)
 song_id_activo = None
 yt_id_activo = ""
@@ -624,15 +641,10 @@ with col_player:
         """
         components.html(escenario_completo_html, height=215)
 
-# Un único fragmento cada 4 segundos usando la caché (máximo 15 lecturas/min)
-@st.fragment(run_every=4)
+# Refresco cada 8 segundos (máximo ~7 lecturas por minuto, muy por debajo del límite de 60)
+@st.fragment(run_every=8)
 def render_panel_sincronizado():
-    try:
-        datos = leer_registros_cacheados()
-    except Exception as e:
-        st.info(f"⏳ Esperando recuperación de cuota de Google Sheets (10s)... ({e})")
-        return
-
+    datos = obtener_datos_seguros(forzar=False)
     df = pd.DataFrame(datos)
 
     with col_player:

@@ -1,10 +1,12 @@
 import asyncio
+import base64
 import io
 import time
 import streamlit as st
 import streamlit.components.v1 as components
 import pandas as pd
 import gspread
+import yt_dlp
 from google.oauth2.service_account import Credentials
 
 try:
@@ -25,7 +27,7 @@ try:
 except ImportError:
     GENAI_DISPONIBLE = False
 
-st.set_page_config(page_title="Rocola Karaoke IA TikTok Live", page_icon="🎧", layout="wide")
+st.set_page_config(page_title="Rocola DJ + Pitch Shift TikTok Live", page_icon="🎛️", layout="wide")
 
 st.markdown("""
     <style>
@@ -63,19 +65,6 @@ st.markdown("""
         border-radius: 14px;
         font-size: 0.85rem;
         margin-left: 6px;
-        box-shadow: 0 0 12px rgba(236, 72, 153, 0.6);
-    }
-    .lyrics-box {
-        background: rgba(15, 23, 42, 0.85);
-        border: 1px solid #334155;
-        border-left: 4px solid #EC4899;
-        border-radius: 12px;
-        padding: 12px 16px;
-        margin-top: 10px;
-        font-size: 0.96rem;
-        color: #F8FAFC;
-        line-height: 1.5;
-        white-space: pre-line;
     }
     .queue-item {
         background-color: #161B26;
@@ -120,7 +109,7 @@ def conectar_sheets():
     elif "gsheets" in st.secrets:
         creds_dict = dict(st.secrets["gsheets"])
     else:
-        st.error("Falta configurar [gcp_service_account] en los Secrets de Streamlit Cloud.")
+        st.error("Falta configurar [gcp_service_account] en los Secrets.")
         st.stop()
 
     creds = Credentials.from_service_account_info(creds_dict, scopes=scopes)
@@ -142,8 +131,27 @@ def obtener_clave_gemini() -> str:
             return str(st.secrets[clave]).strip()
     return ""
 
+@st.cache_data(ttl=900)
+def obtener_stream_audio_directo(youtube_id: str) -> str:
+    """Extrae la URL directa del audio para aplicarle Pitch Shift real."""
+    url = f"https://www.youtube.com/watch?v={youtube_id}"
+    ydl_opts = {
+        "format": "bestaudio[ext=m4a]/bestaudio/best",
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+    }
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+            if info and "url" in info:
+                return info["url"]
+    except Exception:
+        pass
+    return ""
+
 @st.cache_data(ttl=600)
-def generar_bytes_voz_ia(
+def generar_narrador_base64(
     song_id: str,
     usuario: str,
     pedido: str,
@@ -151,13 +159,11 @@ def generar_bytes_voz_ia(
     ritmo: str,
     tono: str,
     usar_gemini: bool
-) -> tuple[bytes, str, str]:
-    """Genera los bytes MP3 de la voz usando edge-tts o gTTS como respaldo."""
-    letra_final = (
-        f"¡Ey, sube ese volumen que ya llegó {usuario}! "
-        f"Pidió {pedido} y aquí nadie se quedó frío. "
-        f"En el live la pista suena con todo el flow, "
-        f"toca la pantalla y prende este show."
+) -> tuple[str, str]:
+    """Genera la presentación corta del Narrador DJ en Base64."""
+    guion = (
+        f"¡Atención mi gente en el live! Esta va dedicada especialmente para {usuario}, "
+        f"pidiendo {pedido}. ¡Súbele el volumen!"
     )
 
     api_key = obtener_clave_gemini()
@@ -165,30 +171,25 @@ def generar_bytes_voz_ia(
         try:
             client_ai = genai.Client(api_key=api_key)
             prompt = (
-                f"Escribe exactamente 2 estrofas cortas y muy rítmicas (8 líneas en total, máximo 12 palabras por línea) "
-                f"completamente originales para ser cantadas/rapeadas en un TikTok Live dedicadas a {usuario}, "
-                f"inspiradas en el ambiente y temática de '{pedido}'. "
-                f"No copies ni cites letras de canciones reales. No uses emojis, hashtags ni títulos como 'Estrofa 1', "
-                f"solo los versos limpios listos para ser leídos con ritmo."
+                f"Escribe una presentación corta y explosiva de locutor DJ de radio (máximo 22 palabras) "
+                f"dedicando la canción '{pedido}' al espectador '{usuario}' en un TikTok Live. "
+                f"Sin emojis ni hashtags."
             )
             resp = client_ai.models.generate_content(
                 model="gemini-2.5-flash",
                 contents=prompt,
             )
             if resp and resp.text:
-                texto_limpio = resp.text.strip().replace("*", "").replace("#", "")
-                if len(texto_limpio) > 15:
-                    letra_final = texto_limpio
+                limpio = resp.text.strip().replace("*", "").replace("#", "")
+                if 10 < len(limpio) < 220:
+                    guion = limpio
         except Exception:
             pass
 
-    errores = []
-
-    # 1. Intento principal con edge-tts
     if EDGE_TTS_DISPONIBLE:
-        archivo_tmp = f"/tmp/voz_ia_{song_id}.mp3"
+        archivo_tmp = f"/tmp/narrador_{song_id}.mp3"
         async def _sintetizar():
-            comm = edge_tts.Communicate(text=letra_final, voice=voz_codigo, rate=ritmo, pitch=tono)
+            comm = edge_tts.Communicate(text=guion, voice=voz_codigo, rate=ritmo, pitch=tono)
             await comm.save(archivo_tmp)
 
         loop = asyncio.new_event_loop()
@@ -197,26 +198,24 @@ def generar_bytes_voz_ia(
             with open(archivo_tmp, "rb") as f:
                 data = f.read()
             if len(data) > 500:
-                return data, letra_final, "edge-tts"
-            errores.append("edge-tts devolvió archivo vacío")
-        except Exception as e:
-            errores.append(f"edge-tts: {e}")
+                return base64.b64encode(data).decode("utf-8"), guion
+        except Exception:
+            pass
         finally:
             loop.close()
 
-    # 2. Respaldo automático con gTTS (siempre funciona en servidores cloud)
     if GTTS_DISPONIBLE:
         try:
             buf = io.BytesIO()
-            tts = gTTS(text=letra_final, lang="es", slow=False)
+            tts = gTTS(text=guion, lang="es", slow=False)
             tts.write_to_fp(buf)
             data_gtts = buf.getvalue()
             if len(data_gtts) > 500:
-                return data_gtts, letra_final, "gTTS"
-        except Exception as e:
-            errores.append(f"gTTS: {e}")
+                return base64.b64encode(data_gtts).decode("utf-8"), guion
+        except Exception:
+            pass
 
-    return b"", letra_final, " | ".join(errores)
+    return "", guion
 
 if "cancion_actual_id" not in st.session_state:
     st.session_state.cancion_actual_id = None
@@ -245,33 +244,42 @@ def avanzar_siguiente_cancion(df: pd.DataFrame, motivo="reproducida"):
 
 # ---------------- PANEL LATERAL DEL DJ ----------------
 with st.sidebar:
-    st.header("🎤 Cantante IA & Escudo")
-    activar_voz_ia = st.toggle("Activar Cantante IA encima de pista", value=True)
+    st.header("🎛️ Narrador DJ & Voz Canción")
+
+    activar_narrador = st.toggle("Activar Narrador DJ al inicio", value=True)
     tiene_gemini = bool(obtener_clave_gemini()) and GENAI_DISPONIBLE
-    usar_gemini_rimas = st.toggle(
-        "Improvisar rimas originales con Gemini",
+    usar_gemini_frases = st.toggle(
+        "Frases creativas de DJ con Gemini",
         value=tiene_gemini,
         disabled=not tiene_gemini
     )
-    mostrar_versos_pantalla = st.toggle("Mostrar versos IA en pantalla", value=True)
 
-    voces_disponibles = {
-        "🔥 Cantante Urbano Caribeño": ("es-DO-EmilioNeural", "+16%", "-3Hz"),
-        "🤠 Vallenato / Tropical Colombiano": ("es-CO-GonzaloNeural", "+12%", "-2Hz"),
-        "💃 Cantante Femenina Latina": ("es-CO-SalomeNeural", "+14%", "+4Hz"),
-        "🎙️ Flow Grave Profundo": ("es-MX-JorgeNeural", "+10%", "-10Hz"),
+    voces_narrador = {
+        "🔥 DJ Urbano Caribeño": ("es-DO-EmilioNeural", "+16%", "-3Hz"),
+        "🤠 Locutor Vallenato / Colombiano": ("es-CO-GonzaloNeural", "+12%", "-2Hz"),
+        "💃 Animadora Latina": ("es-CO-SalomeNeural", "+14%", "+4Hz"),
+        "🎙️ Voz Grave Radio": ("es-MX-JorgeNeural", "+10%", "-10Hz"),
     }
-    estilo_voz = st.selectbox("Voz del Cantante IA", list(voces_disponibles.keys()))
-    voz_code, ritmo_voz, tono_voz = voces_disponibles[estilo_voz]
+    estilo_narrador = st.selectbox("Voz del Narrador DJ", list(voces_narrador.keys()))
+    voz_code, ritmo_voz, tono_voz = voces_narrador[estilo_narrador]
+
+    st.divider()
+    modos_voz_cancion = {
+        "🐻 Cantante Grave / Slowed (0.88x)": 0.88,
+        "🎙️ Cantante Grave Suave (0.93x)": 0.93,
+        "🐿️ Cantante Agudo / Nightcore (1.14x)": 1.14,
+        "⚡ Cantante Agudo Suave (1.08x)": 1.08,
+        "🎵 Tono Original (1.00x)": 1.00,
+    }
+    modo_cancion = st.selectbox("Efecto en la voz de la canción", list(modos_voz_cancion.keys()), index=0)
+    factor_pitch = modos_voz_cancion[modo_cancion]
 
     tema_visual = st.selectbox(
         "Animación de Pantalla",
         ["💿 Vinilo Neón + Ecualizador", "🌊 Onda Espectral Cyber", "🔥 Cabina DJ Fuego"]
     )
-    volumen_pista = st.slider("Volumen Pista Instrumental (%)", min_value=10, max_value=100, value=30)
     max_segundos_preview = st.slider("Segundos base por canción", min_value=20, max_value=75, value=35)
     bono_regalo_seg = st.number_input("Segundos extra por regalo", min_value=5, max_value=60, value=15, step=5)
-    velocidad_pista = st.select_slider("Velocidad de pista", options=[1.0, 1.04, 1.06, 1.08], value=1.06)
 
     st.divider()
     skips_necesarios = st.number_input("Votos !skip para saltar", min_value=1, max_value=50, value=3)
@@ -288,51 +296,365 @@ with st.sidebar:
 
 st.markdown(f"""
 <div class="cmd-banner">
-    🎧 <b>Rocola IA en Vivo:</b> <code>!pedir nombre y artista</code> &nbsp;|&nbsp;
+    🎧 <b>Rocola DJ en Vivo:</b> <code>!pedir nombre y artista</code> &nbsp;|&nbsp;
     ⏭️ <b>Saltar:</b> <code>!skip</code> &nbsp;|&nbsp;
     🎁 <b>Envía regalo:</b> <b>+{bono_regalo_seg}s extra</b> en vivo o <b>Puesto #1 VIP</b> en cola
 </div>
 """, unsafe_allow_html=True)
 
-@st.fragment(run_every=2)
-def render_rocola():
-    try:
-        datos = ws.get_all_records()
-    except Exception as e:
-        st.warning(f"Sincronizando... ({e})")
-        return
+# Lectura inicial fuera del fragmento de 2s para que ni el Narrador ni la Canción se corten
+try:
+    datos_base = ws.get_all_records()
+except Exception:
+    datos_base = []
 
-    df = pd.DataFrame(datos)
-    if df.empty or "estado" not in df.columns:
-        st.info("🎧 Rocola IA lista. ¡Escribe **!pedir [canción]** en el chat de TikTok!")
-        return
+df_base = pd.DataFrame(datos_base)
+song_id_activo = None
+yt_id_activo = ""
+stream_url_activo = ""
+pedida_por_activa = ""
+b64_narrador_activo = ""
+guion_narrador_activo = ""
 
-    df["estado"] = df["estado"].astype(str).str.strip()
-    sonando_df = df[df["estado"] == "sonando"]
-    en_cola_df = df[df["estado"] == "en_cola"].copy()
+if not df_base.empty and "estado" in df_base.columns:
+    df_base["estado"] = df_base["estado"].astype(str).str.strip()
+    sonando_base = df_base[df_base["estado"] == "sonando"]
+    if not sonando_base.empty:
+        fila_act = sonando_base.iloc[0]
+        song_id_activo = str(fila_act["id"])
+        yt_id_activo = str(fila_act["youtube_id"]).strip()
+        pedida_por_activa = str(fila_act["usuario_nombre"])
+        stream_url_activo = obtener_stream_audio_directo(yt_id_activo)
+        if activar_narrador:
+            b64_narrador_activo, guion_narrador_activo = generar_narrador_base64(
+                song_id_activo,
+                pedida_por_activa,
+                str(fila_act["pedido"]),
+                voz_code,
+                ritmo_voz,
+                tono_voz,
+                usar_gemini_frases
+            )
 
-    if sonando_df.empty and not en_cola_df.empty:
-        avanzar_siguiente_cancion(df, motivo="reproducida")
-        st.rerun()
+if "Fuego" in tema_visual:
+    c1, c2, c3 = "#FF2A54", "#FF8C00", "#FFD700"
+elif "Cyber" in tema_visual:
+    c1, c2, c3 = "#00F5D4", "#00BBF9", "#9B5DE5"
+else:
+    c1, c2, c3 = "#8B5CF6", "#EC4899", "#38BDF8"
 
-    col_player, col_queue = st.columns([6, 4], gap="large")
+col_player, col_queue = st.columns([6, 4], gap="large")
 
-    with col_player:
+with col_player:
+    # Bloque estático de Cabina DJ + Narrador + Audio con Pitch Shift (fuera del refresco de 2s)
+    if song_id_activo:
+        guion_js = guion_narrador_activo.replace('"', "'").replace("\n", " ")
+        usar_narrador_js = "true" if activar_narrador else "false"
+
+        escenario_completo_html = f"""
+        <div class="dj-stage">
+            <div class="vinyl-wrapper">
+                <div class="vinyl-disc">
+                    <div class="vinyl-grooves"></div>
+                    <div class="vinyl-label">
+                        <span>{factor_pitch}x</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="stage-info">
+                <div class="dedicatoria-tag">DEDICADA EN VIVO PARA</div>
+                <div class="user-highlight">@{pedida_por_activa}</div>
+                <div class="eq-bars">
+                    <span style="animation-delay: 0.05s;"></span>
+                    <span style="animation-delay: 0.20s;"></span>
+                    <span style="animation-delay: 0.35s;"></span>
+                    <span style="animation-delay: 0.10s;"></span>
+                    <span style="animation-delay: 0.45s;"></span>
+                    <span style="animation-delay: 0.15s;"></span>
+                    <span style="animation-delay: 0.30s;"></span>
+                    <span style="animation-delay: 0.50s;"></span>
+                    <span style="animation-delay: 0.12s;"></span>
+                    <span style="animation-delay: 0.38s;"></span>
+                    <span style="animation-delay: 0.22s;"></span>
+                    <span style="animation-delay: 0.08s;"></span>
+                </div>
+                <div style="margin-top: 12px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                    <button onclick="activarTodoManual()" style="background: linear-gradient(90deg, {c1}, {c2}); border: none; color: #FFF; font-weight: bold; padding: 6px 14px; border-radius: 8px; cursor: pointer; font-size: 0.82rem;">
+                        🔊 Iniciar / Repetir DJ + Música
+                    </button>
+                    <span id="estado-motor" style="color: #94A3B8; font-size: 0.78rem;">Listo</span>
+                </div>
+            </div>
+        </div>
+
+        <audio id="pitch-audio" preload="auto" crossorigin="anonymous"></audio>
+
+        <div style="width: 1px; height: 1px; opacity: 0.01; overflow: hidden; position: absolute; pointer-events: none;">
+            <div id="ytplayer"></div>
+        </div>
+
+        <style>
+            .dj-stage {{
+                background: radial-gradient(circle at top left, #1E1B4B 0%, #0F172A 60%, #090C12 100%);
+                border: 2px solid {c1};
+                border-radius: 18px;
+                padding: 20px 22px;
+                display: flex;
+                align-items: center;
+                gap: 22px;
+                box-shadow: 0 0 30px rgba(139, 92, 246, 0.25), inset 0 0 25px rgba(0,0,0,0.6);
+                position: relative;
+                overflow: hidden;
+            }}
+            .vinyl-wrapper {{ flex-shrink: 0; }}
+            .vinyl-disc {{
+                width: 124px;
+                height: 124px;
+                border-radius: 50%;
+                background: conic-gradient(from 0deg, #111 0%, #27272A 25%, #111 50%, #27272A 75%, #111 100%);
+                border: 4px solid {c2};
+                box-shadow: 0 0 22px {c1};
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                animation: spinVinyl 4s linear infinite;
+            }}
+            .vinyl-grooves {{
+                width: 88px;
+                height: 88px;
+                border-radius: 50%;
+                border: 1px dashed rgba(255,255,255,0.2);
+                display: flex;
+                align-items: center;
+                justify-content: center;
+            }}
+            .vinyl-label {{
+                width: 44px;
+                height: 44px;
+                border-radius: 50%;
+                background: linear-gradient(135deg, {c1}, {c2});
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                color: #FFF;
+                font-family: sans-serif;
+                font-weight: 900;
+                font-size: 0.72rem;
+                border: 3px solid #090C12;
+            }}
+            @keyframes spinVinyl {{
+                0% {{ transform: rotate(0deg); }}
+                100% {{ transform: rotate(360deg); }}
+            }}
+            .stage-info {{ flex-grow: 1; font-family: sans-serif; }}
+            .dedicatoria-tag {{
+                color: {c3};
+                font-size: 0.76rem;
+                font-weight: 800;
+                letter-spacing: 1.8px;
+                margin-bottom: 3px;
+            }}
+            .user-highlight {{
+                color: #FFFFFF;
+                font-size: 1.6rem;
+                font-weight: 900;
+                text-shadow: 0 0 14px {c1};
+                margin-bottom: 10px;
+            }}
+            .eq-bars {{
+                display: flex;
+                align-items: flex-end;
+                gap: 6px;
+                height: 38px;
+            }}
+            .eq-bars span {{
+                width: 9px;
+                height: 12px;
+                border-radius: 5px;
+                background: linear-gradient(180deg, {c3} 0%, {c2} 50%, {c1} 100%);
+                animation: bounceEq 0.55s ease-in-out infinite alternate;
+            }}
+            @keyframes bounceEq {{
+                0% {{ height: 10px; opacity: 0.6; }}
+                100% {{ height: 36px; opacity: 1; }}
+            }}
+        </style>
+
+        <script>
+            var streamUrl = "{stream_url_activo}";
+            var pitchRate = {factor_pitch};
+            var b64Narrador = "{b64_narrador_activo}";
+            var guionNarrador = "{guion_js}";
+            var activarNarrador = {usar_narrador_js};
+            var songId = "{song_id_activo}";
+
+            var audioEl = document.getElementById("pitch-audio");
+            var statusEl = document.getElementById("estado-motor");
+            var ytPlayer = null;
+            var usandoYoutubeFallback = false;
+            var narradorObj = null;
+
+            function ajustarVolumenMusica(vol) {{
+                // vol entre 0.0 y 1.0
+                if (!usandoYoutubeFallback && audioEl) {{
+                    audioEl.volume = vol;
+                }} else if (ytPlayer && ytPlayer.setVolume) {{
+                    ytPlayer.setVolume(Math.round(vol * 100));
+                }}
+            }}
+
+            function lanzarNarrador(forzar) {{
+                if (!activarNarrador) return;
+                var clave = "dj_hablo_" + songId;
+                if (!forzar && sessionStorage.getItem(clave) === "1") return;
+
+                if (b64Narrador) {{
+                    if (narradorObj) narradorObj.pause();
+                    narradorObj = new Audio("data:audio/mp3;base64," + b64Narrador);
+                    narradorObj.volume = 1.0;
+
+                    narradorObj.onplay = function() {{
+                        sessionStorage.setItem(clave, "1");
+                        ajustarVolumenMusica(0.20);
+                        statusEl.innerText = "🎙️ Narrador DJ en vivo...";
+                    }};
+                    narradorObj.onended = function() {{
+                        ajustarVolumenMusica(0.90);
+                        statusEl.innerText = "🎛️ Canción con voz modificada (" + pitchRate + "x)";
+                    }};
+                    narradorObj.play().catch(function() {{
+                        // Respaldo con síntesis nativa del navegador si el MP3 requiere toque
+                        hablarSintesisNavegador(clave);
+                    }});
+                }} else {{
+                    hablarSintesisNavegador(clave);
+                }}
+            }}
+
+            function hablarSintesisNavegador(clave) {{
+                if (!('speechSynthesis' in window) || !guionNarrador) return;
+                window.speechSynthesis.cancel();
+                var utter = new SpeechSynthesisUtterance(guionNarrador);
+                utter.lang = 'es-ES';
+                utter.rate = 1.15;
+                utter.onstart = function() {{
+                    sessionStorage.setItem(clave, "1");
+                    ajustarVolumenMusica(0.20);
+                    statusEl.innerText = "🎙️ Narrador DJ en vivo...";
+                }};
+                utter.onend = function() {{
+                    ajustarVolumenMusica(0.90);
+                    statusEl.innerText = "🎛️ Canción con voz modificada (" + pitchRate + "x)";
+                }};
+                window.speechSynthesis.speak(utter);
+            }}
+
+            function aplicarPitchReal(el, rate) {{
+                if ('preservesPitch' in el) el.preservesPitch = false;
+                if ('mozPreservesPitch' in el) el.mozPreservesPitch = false;
+                if ('webkitPreservesPitch' in el) el.webkitPreservesPitch = false;
+                el.playbackRate = rate;
+            }}
+
+            function iniciarYoutubeFallback() {{
+                if (usandoYoutubeFallback) return;
+                usandoYoutubeFallback = true;
+                var tag = document.createElement('script');
+                tag.src = "https://www.youtube.com/iframe_api";
+                var firstScriptTag = document.getElementsByTagName('script')[0];
+                firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+            }}
+
+            window.onYouTubeIframeAPIReady = function() {{
+                ytPlayer = new YT.Player('ytplayer', {{
+                    height: '10',
+                    width: '10',
+                    videoId: '{yt_id_activo}',
+                    playerVars: {{ 'autoplay': 1, 'controls': 0, 'rel': 0 }},
+                    events: {{
+                        'onReady': function(event) {{
+                            event.target.setVolume(activarNarrador ? 20 : 90);
+                            event.target.setPlaybackRate(pitchRate);
+                            event.target.playVideo();
+                            lanzarNarrador(false);
+                        }}
+                    }}
+                }});
+            }};
+
+            function activarTodoManual() {{
+                if (!usandoYoutubeFallback && streamUrl) {{
+                    aplicarPitchReal(audioEl, pitchRate);
+                    audioEl.play().then(function() {{
+                        lanzarNarrador(true);
+                    }}).catch(function() {{
+                        iniciarYoutubeFallback();
+                        lanzarNarrador(true);
+                    }});
+                }} else {{
+                    if (ytPlayer && ytPlayer.playVideo) ytPlayer.playVideo();
+                    lanzarNarrador(true);
+                }}
+            }}
+
+            if (streamUrl) {{
+                audioEl.src = streamUrl;
+                aplicarPitchReal(audioEl, pitchRate);
+                audioEl.volume = activarNarrador ? 0.20 : 0.90;
+                audioEl.onerror = function() {{
+                    iniciarYoutubeFallback();
+                }};
+                audioEl.play().then(function() {{
+                    statusEl.innerText = "🎛️ Canción activa (" + pitchRate + "x)";
+                    lanzarNarrador(false);
+                }}).catch(function() {{
+                    statusEl.innerText = "Pulsa el botón para iniciar DJ + Música";
+                }});
+            }} else {{
+                iniciarYoutubeFallback();
+            }}
+        </script>
+        """
+        components.html(escenario_completo_html, height=215)
+
+    # Fragmento cada 2 segundos para la tarjeta, temporizador y cola
+    @st.fragment(run_every=2)
+    def render_estado_y_cola():
+        try:
+            datos = ws.get_all_records()
+        except Exception as e:
+            st.warning(f"Sincronizando... ({e})")
+            return
+
+        df = pd.DataFrame(datos)
+        if df.empty or "estado" not in df.columns:
+            st.info("🎧 Rocola DJ lista. ¡Escribe **!pedir [canción]** en el chat de TikTok!")
+            return
+
+        df["estado"] = df["estado"].astype(str).str.strip()
+        sonando_df = df[df["estado"] == "sonando"]
+        en_cola_df = df[df["estado"] == "en_cola"].copy()
+
+        if sonando_df.empty and not en_cola_df.empty:
+            avanzar_siguiente_cancion(df, motivo="reproducida")
+            st.rerun()
+
         if not sonando_df.empty:
             actual = sonando_df.iloc[0]
             song_id = str(actual["id"])
-            yt_id = str(actual["youtube_id"]).strip()
+
+            if st.session_state.cancion_actual_id != song_id:
+                st.session_state.cancion_actual_id = song_id
+                st.session_state.inicio_reproduccion = time.time()
+                st.rerun()
+
             titulo = str(actual["titulo_oficial"])
-            pedido_raw = str(actual["pedido"])
             pedida_por = str(actual["usuario_nombre"])
             es_vip = str(actual.get("vip", "NO")).upper() == "SI"
             skips_actuales = int(actual.get("skips") or 0)
             duracion_video = int(actual.get("duracion_seg") or 180)
             extra_seg = int(actual.get("extra_seg") or 0)
-
-            if st.session_state.cancion_actual_id != song_id:
-                st.session_state.cancion_actual_id = song_id
-                st.session_state.inicio_reproduccion = time.time()
 
             tiempo_total_permitido = min(duracion_video, max_segundos_preview + extra_seg)
             transcurrido = int(time.time() - st.session_state.inicio_reproduccion)
@@ -347,20 +669,10 @@ def render_rocola():
             badge_vip = '<span class="vip-badge">👑 VIP</span>' if es_vip else ""
             badge_bonus = f'<span class="bonus-badge">🎁 +{extra_seg}s EXTRA</span>' if extra_seg > 0 else ""
 
-            audio_bytes = b""
-            versos_ia = ""
-            motor_info = ""
-            if activar_voz_ia:
-                audio_bytes, versos_ia, motor_info = generar_bytes_voz_ia(
-                    song_id, pedida_por, pedido_raw, voz_code, ritmo_voz, tono_voz, usar_gemini_rimas
-                )
-
-            etiqueta_voz = f"+ VOZ IA ({motor_info})" if audio_bytes else ""
-
             st.markdown(f"""
             <div class="now-playing-card">
                 <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
-                    <span class="shield-badge">🛡️ PISTA {etiqueta_voz} ({velocidad_pista}x)</span>
+                    <span class="shield-badge">🎛️ NARRADOR DJ + VOZ {factor_pitch}x</span>
                     <div>{badge_vip}{badge_bonus}</div>
                 </div>
                 <h2 style="margin: 10px 0 4px 0; font-size: 1.5rem;">{titulo}</h2>
@@ -371,196 +683,32 @@ def render_rocola():
             </div>
             """, unsafe_allow_html=True)
 
-            # Reproductor nativo de Streamlit para la Voz IA (no se corta en los refrescos)
-            if activar_voz_ia:
-                if audio_bytes:
-                    st.audio(audio_bytes, format="audio/mp3", autoplay=True)
-                else:
-                    st.error(f"No se pudo generar el audio de voz ({motor_info}). Instala gTTS en requirements.txt.")
-
-            if mostrar_versos_pantalla and versos_ia:
-                st.markdown(f'<div class="lyrics-box">🎤 <b>Versos IA en vivo:</b><br>{versos_ia}</div>', unsafe_allow_html=True)
-
-            st.write("")
-
-            if "Fuego" in tema_visual:
-                c1, c2, c3 = "#FF2A54", "#FF8C00", "#FFD700"
-            elif "Cyber" in tema_visual:
-                c1, c2, c3 = "#00F5D4", "#00BBF9", "#9B5DE5"
-            else:
-                c1, c2, c3 = "#8B5CF6", "#EC4899", "#38BDF8"
-
-            escenario_animado_html = f"""
-            <div class="dj-stage">
-                <div class="vinyl-wrapper">
-                    <div class="vinyl-disc">
-                        <div class="vinyl-grooves"></div>
-                        <div class="vinyl-label">
-                            <span>ON AIR</span>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="stage-info">
-                    <div class="dedicatoria-tag">FREESTYLE IA DEDICADO A</div>
-                    <div class="user-highlight">@{pedida_por}</div>
-                    <div class="eq-bars">
-                        <span style="animation-delay: 0.05s;"></span>
-                        <span style="animation-delay: 0.20s;"></span>
-                        <span style="animation-delay: 0.35s;"></span>
-                        <span style="animation-delay: 0.10s;"></span>
-                        <span style="animation-delay: 0.45s;"></span>
-                        <span style="animation-delay: 0.15s;"></span>
-                        <span style="animation-delay: 0.30s;"></span>
-                        <span style="animation-delay: 0.50s;"></span>
-                        <span style="animation-delay: 0.12s;"></span>
-                        <span style="animation-delay: 0.38s;"></span>
-                        <span style="animation-delay: 0.22s;"></span>
-                        <span style="animation-delay: 0.08s;"></span>
-                        <span style="animation-delay: 0.42s;"></span>
-                        <span style="animation-delay: 0.18s;"></span>
-                    </div>
-                </div>
-            </div>
-
-            <div style="width: 1px; height: 1px; opacity: 0.01; overflow: hidden; position: absolute; pointer-events: none;">
-                <div id="ytplayer"></div>
-            </div>
-
-            <style>
-                .dj-stage {{
-                    background: radial-gradient(circle at top left, #1E1B4B 0%, #0F172A 60%, #090C12 100%);
-                    border: 2px solid {c1};
-                    border-radius: 18px;
-                    padding: 20px 22px;
-                    display: flex;
-                    align-items: center;
-                    gap: 22px;
-                    box-shadow: 0 0 30px rgba(139, 92, 246, 0.25), inset 0 0 25px rgba(0,0,0,0.6);
-                    position: relative;
-                    overflow: hidden;
-                }}
-                .vinyl-wrapper {{ flex-shrink: 0; position: relative; }}
-                .vinyl-disc {{
-                    width: 124px;
-                    height: 124px;
-                    border-radius: 50%;
-                    background: conic-gradient(from 0deg, #111 0%, #27272A 25%, #111 50%, #27272A 75%, #111 100%);
-                    border: 4px solid {c2};
-                    box-shadow: 0 0 22px {c1};
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    animation: spinVinyl 4s linear infinite;
-                }}
-                .vinyl-grooves {{
-                    width: 88px;
-                    height: 88px;
-                    border-radius: 50%;
-                    border: 1px dashed rgba(255,255,255,0.2);
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                }}
-                .vinyl-label {{
-                    width: 44px;
-                    height: 44px;
-                    border-radius: 50%;
-                    background: linear-gradient(135deg, {c1}, {c2});
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    color: #FFF;
-                    font-family: sans-serif;
-                    font-weight: 900;
-                    font-size: 0.62rem;
-                    border: 3px solid #090C12;
-                }}
-                @keyframes spinVinyl {{
-                    0% {{ transform: rotate(0deg); }}
-                    100% {{ transform: rotate(360deg); }}
-                }}
-                .stage-info {{ flex-grow: 1; font-family: sans-serif; }}
-                .dedicatoria-tag {{
-                    color: {c3};
-                    font-size: 0.76rem;
-                    font-weight: 800;
-                    letter-spacing: 1.8px;
-                    margin-bottom: 3px;
-                }}
-                .user-highlight {{
-                    color: #FFFFFF;
-                    font-size: 1.6rem;
-                    font-weight: 900;
-                    text-shadow: 0 0 14px {c1};
-                    margin-bottom: 10px;
-                }}
-                .eq-bars {{
-                    display: flex;
-                    align-items: flex-end;
-                    gap: 6px;
-                    height: 42px;
-                }}
-                .eq-bars span {{
-                    width: 9px;
-                    height: 12px;
-                    border-radius: 5px;
-                    background: linear-gradient(180deg, {c3} 0%, {c2} 50%, {c1} 100%);
-                    animation: bounceEq 0.55s ease-in-out infinite alternate;
-                }}
-                @keyframes bounceEq {{
-                    0% {{ height: 10px; opacity: 0.6; }}
-                    100% {{ height: 40px; opacity: 1; }}
-                }}
-            </style>
-
-            <script>
-                var tag = document.createElement('script');
-                tag.src = "https://www.youtube.com/iframe_api";
-                var firstScriptTag = document.getElementsByTagName('script')[0];
-                firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
-
-                var player;
-                function onYouTubeIframeAPIReady() {{
-                    player = new YT.Player('ytplayer', {{
-                        height: '10',
-                        width: '10',
-                        videoId: '{yt_id}',
-                        playerVars: {{ 'autoplay': 1, 'controls': 0, 'rel': 0 }},
-                        events: {{
-                            'onReady': function(event) {{
-                                event.target.setVolume({volumen_pista});
-                                event.target.setPlaybackRate({velocidad_pista});
-                                event.target.playVideo();
-                            }},
-                            'onStateChange': function(event) {{
-                                if (event.data == YT.PlayerState.PLAYING) {{
-                                    event.target.setPlaybackRate({velocidad_pista});
-                                }}
-                            }}
-                        }}
-                    }});
-                }}
-            </script>
-            """
-            components.html(escenario_animado_html, height=185)
-
             restante_preview = max(0, tiempo_total_permitido - transcurrido)
             progreso = min(1.0, max(0.0, transcurrido / max(1, tiempo_total_permitido)))
             texto_extra = f" (incluye +{extra_seg}s de regalo)" if extra_seg > 0 else ""
             st.progress(progreso, text=f"⏱️ Cambio automático en {restante_preview}s{texto_extra}")
-
         else:
             st.info("⏳ Esperando pedidos en el chat...")
 
-    with col_queue:
+    render_estado_y_cola()
+
+with col_queue:
+    @st.fragment(run_every=3)
+    def render_cola_lateral():
+        try:
+            datos_q = ws.get_all_records()
+            df_q = pd.DataFrame(datos_q)
+        except Exception:
+            return
+        if df_q.empty or "estado" not in df_q.columns:
+            return
+        en_cola_df = df_q[df_q["estado"].astype(str).str.strip() == "en_cola"].copy()
         st.subheader(f"📋 Próximas en Cola ({len(en_cola_df)})")
         if en_cola_df.empty:
             st.caption("Cola vacía. ¡Escribe `!pedir` en el chat!")
         else:
             en_cola_df["es_vip"] = en_cola_df["vip"].astype(str).str.upper() == "SI"
             en_cola_df = en_cola_df.sort_values(by=["es_vip", "timestamp"], ascending=[False, True])
-
             for idx, (_, item) in enumerate(en_cola_df.head(8).iterrows(), start=1):
                 es_vip_item = item["es_vip"]
                 clase_css = "queue-item-vip" if es_vip_item else "queue-item"
@@ -574,4 +722,4 @@ def render_rocola():
                 </div>
                 """, unsafe_allow_html=True)
 
-render_rocola()
+    render_cola_lateral()

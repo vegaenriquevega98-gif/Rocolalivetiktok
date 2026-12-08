@@ -1,5 +1,5 @@
 import asyncio
-import base64
+import io
 import time
 import streamlit as st
 import streamlit.components.v1 as components
@@ -12,6 +12,12 @@ try:
     EDGE_TTS_DISPONIBLE = True
 except ImportError:
     EDGE_TTS_DISPONIBLE = False
+
+try:
+    from gtts import gTTS
+    GTTS_DISPONIBLE = True
+except ImportError:
+    GTTS_DISPONIBLE = False
 
 try:
     from google import genai
@@ -137,7 +143,7 @@ def obtener_clave_gemini() -> str:
     return ""
 
 @st.cache_data(ttl=600)
-def generar_versos_y_voz_ia(
+def generar_bytes_voz_ia(
     song_id: str,
     usuario: str,
     pedido: str,
@@ -145,16 +151,12 @@ def generar_versos_y_voz_ia(
     ritmo: str,
     tono: str,
     usar_gemini: bool
-) -> tuple[str, str, str]:
-    """Devuelve (audio_base64, letra_generada, mensaje_error)."""
-    if not EDGE_TTS_DISPONIBLE:
-        return "", "", "La librería edge-tts no está instalada."
-
-    # Respaldo local rítmico si no hay API key o falla la cuota de Gemini
+) -> tuple[bytes, str, str]:
+    """Genera los bytes MP3 de la voz usando edge-tts o gTTS como respaldo."""
     letra_final = (
-        f"¡Ey, sube ese volumen que ya llegó {usuario}!\n"
-        f"Pidió {pedido} y aquí nadie se quedó frío.\n"
-        f"En el live la pista suena con todo el flow,\n"
+        f"¡Ey, sube ese volumen que ya llegó {usuario}! "
+        f"Pidió {pedido} y aquí nadie se quedó frío. "
+        f"En el live la pista suena con todo el flow, "
         f"toca la pantalla y prende este show."
     )
 
@@ -167,7 +169,7 @@ def generar_versos_y_voz_ia(
                 f"completamente originales para ser cantadas/rapeadas en un TikTok Live dedicadas a {usuario}, "
                 f"inspiradas en el ambiente y temática de '{pedido}'. "
                 f"No copies ni cites letras de canciones reales. No uses emojis, hashtags ni títulos como 'Estrofa 1', "
-                f"solo los versos limpios listos para ser leídos con ritmo por un sintetizador de voz."
+                f"solo los versos limpios listos para ser leídos con ritmo."
             )
             resp = client_ai.models.generate_content(
                 model="gemini-2.5-flash",
@@ -180,22 +182,41 @@ def generar_versos_y_voz_ia(
         except Exception:
             pass
 
-    archivo_tmp = f"/tmp/voz_ia_{song_id}.mp3"
+    errores = []
 
-    async def _sintetizar():
-        comm = edge_tts.Communicate(text=letra_final, voice=voz_codigo, rate=ritmo, pitch=tono)
-        await comm.save(archivo_tmp)
+    # 1. Intento principal con edge-tts
+    if EDGE_TTS_DISPONIBLE:
+        archivo_tmp = f"/tmp/voz_ia_{song_id}.mp3"
+        async def _sintetizar():
+            comm = edge_tts.Communicate(text=letra_final, voice=voz_codigo, rate=ritmo, pitch=tono)
+            await comm.save(archivo_tmp)
 
-    loop = asyncio.new_event_loop()
-    try:
-        loop.run_until_complete(_sintetizar())
-        with open(archivo_tmp, "rb") as f:
-            b64 = base64.b64encode(f.read()).decode("utf-8")
-        return b64, letra_final, ""
-    except Exception as e:
-        return "", letra_final, str(e)
-    finally:
-        loop.close()
+        loop = asyncio.new_event_loop()
+        try:
+            loop.run_until_complete(_sintetizar())
+            with open(archivo_tmp, "rb") as f:
+                data = f.read()
+            if len(data) > 500:
+                return data, letra_final, "edge-tts"
+            errores.append("edge-tts devolvió archivo vacío")
+        except Exception as e:
+            errores.append(f"edge-tts: {e}")
+        finally:
+            loop.close()
+
+    # 2. Respaldo automático con gTTS (siempre funciona en servidores cloud)
+    if GTTS_DISPONIBLE:
+        try:
+            buf = io.BytesIO()
+            tts = gTTS(text=letra_final, lang="es", slow=False)
+            tts.write_to_fp(buf)
+            data_gtts = buf.getvalue()
+            if len(data_gtts) > 500:
+                return data_gtts, letra_final, "gTTS"
+        except Exception as e:
+            errores.append(f"gTTS: {e}")
+
+    return b"", letra_final, " | ".join(errores)
 
 if "cancion_actual_id" not in st.session_state:
     st.session_state.cancion_actual_id = None
@@ -225,17 +246,12 @@ def avanzar_siguiente_cancion(df: pd.DataFrame, motivo="reproducida"):
 # ---------------- PANEL LATERAL DEL DJ ----------------
 with st.sidebar:
     st.header("🎤 Cantante IA & Escudo")
-    activar_voz_ia = st.toggle(
-        "Activar Cantante IA encima de pista",
-        value=EDGE_TTS_DISPONIBLE,
-        disabled=not EDGE_TTS_DISPONIBLE
-    )
+    activar_voz_ia = st.toggle("Activar Cantante IA encima de pista", value=True)
     tiene_gemini = bool(obtener_clave_gemini()) and GENAI_DISPONIBLE
     usar_gemini_rimas = st.toggle(
         "Improvisar rimas originales con Gemini",
         value=tiene_gemini,
-        disabled=not tiene_gemini,
-        help="Requiere GEMINI_API_KEY en Secrets y google-genai en requirements.txt"
+        disabled=not tiene_gemini
     )
     mostrar_versos_pantalla = st.toggle("Mostrar versos IA en pantalla", value=True)
 
@@ -252,6 +268,7 @@ with st.sidebar:
         "Animación de Pantalla",
         ["💿 Vinilo Neón + Ecualizador", "🌊 Onda Espectral Cyber", "🔥 Cabina DJ Fuego"]
     )
+    volumen_pista = st.slider("Volumen Pista Instrumental (%)", min_value=10, max_value=100, value=30)
     max_segundos_preview = st.slider("Segundos base por canción", min_value=20, max_value=75, value=35)
     bono_regalo_seg = st.number_input("Segundos extra por regalo", min_value=5, max_value=60, value=15, step=5)
     velocidad_pista = st.select_slider("Velocidad de pista", options=[1.0, 1.04, 1.06, 1.08], value=1.06)
@@ -330,20 +347,20 @@ def render_rocola():
             badge_vip = '<span class="vip-badge">👑 VIP</span>' if es_vip else ""
             badge_bonus = f'<span class="bonus-badge">🎁 +{extra_seg}s EXTRA</span>' if extra_seg > 0 else ""
 
-            b64_audio = ""
+            audio_bytes = b""
             versos_ia = ""
-            error_voz = ""
-            if activar_voz_ia and EDGE_TTS_DISPONIBLE:
-                b64_audio, versos_ia, error_voz = generar_versos_y_voz_ia(
+            motor_info = ""
+            if activar_voz_ia:
+                audio_bytes, versos_ia, motor_info = generar_bytes_voz_ia(
                     song_id, pedida_por, pedido_raw, voz_code, ritmo_voz, tono_voz, usar_gemini_rimas
                 )
 
-            etiqueta_voz = "+ CANTANTE IA" if b64_audio else ""
+            etiqueta_voz = f"+ VOZ IA ({motor_info})" if audio_bytes else ""
 
             st.markdown(f"""
             <div class="now-playing-card">
                 <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
-                    <span class="shield-badge">🛡️ PISTA + RIMAS ORIGINALES {etiqueta_voz} ({velocidad_pista}x)</span>
+                    <span class="shield-badge">🛡️ PISTA {etiqueta_voz} ({velocidad_pista}x)</span>
                     <div>{badge_vip}{badge_bonus}</div>
                 </div>
                 <h2 style="margin: 10px 0 4px 0; font-size: 1.5rem;">{titulo}</h2>
@@ -354,11 +371,15 @@ def render_rocola():
             </div>
             """, unsafe_allow_html=True)
 
+            # Reproductor nativo de Streamlit para la Voz IA (no se corta en los refrescos)
+            if activar_voz_ia:
+                if audio_bytes:
+                    st.audio(audio_bytes, format="audio/mp3", autoplay=True)
+                else:
+                    st.error(f"No se pudo generar el audio de voz ({motor_info}). Instala gTTS en requirements.txt.")
+
             if mostrar_versos_pantalla and versos_ia:
                 st.markdown(f'<div class="lyrics-box">🎤 <b>Versos IA en vivo:</b><br>{versos_ia}</div>', unsafe_allow_html=True)
-
-            if error_voz:
-                st.caption(f"⚠️ Aviso Voz IA: {error_voz}")
 
             st.write("")
 
@@ -399,9 +420,6 @@ def render_rocola():
                         <span style="animation-delay: 0.42s;"></span>
                         <span style="animation-delay: 0.18s;"></span>
                     </div>
-                    <button id="btn-test-voz" onclick="reproducirVozManual()" style="margin-top: 12px; background: rgba(139, 92, 246, 0.25); border: 1px solid {c1}; color: #FFF; padding: 5px 12px; border-radius: 8px; cursor: pointer; font-size: 0.8rem;">
-                        🔊 Repetir Cantante IA / Activar Audio
-                    </button>
                 </div>
             </div>
 
@@ -497,51 +515,12 @@ def render_rocola():
             </style>
 
             <script>
-                var player;
-                var b64Voz = "{b64_audio}";
-                var songIdActual = "{song_id}";
-                var audioVozObj = null;
-
-                function iniciarVozIA(forzar) {{
-                    if (!b64Voz) return;
-                    var clave = "voz_reproducida_" + songIdActual;
-                    if (!forzar && sessionStorage.getItem(clave) === "1") {{
-                        return;
-                    }}
-                    try {{
-                        if (audioVozObj) {{
-                            audioVozObj.pause();
-                        }}
-                        audioVozObj = new Audio("data:audio/mp3;base64," + b64Voz);
-                        audioVozObj.volume = 1.0;
-
-                        audioVozObj.onplay = function() {{
-                            sessionStorage.setItem(clave, "1");
-                            if (player && player.setVolume) player.setVolume(32);
-                        }};
-                        audioVozObj.onended = function() {{
-                            if (player && player.setVolume) player.setVolume(75);
-                        }};
-                        audioVozObj.play().catch(function(err) {{
-                            console.log("Autoplay bloqueado hasta interacción:", err);
-                        }});
-                    }} catch (e) {{
-                        console.log("Error reproduciendo voz IA:", e);
-                    }}
-                }}
-
-                function reproducirVozManual() {{
-                    iniciarVozIA(true);
-                    if (player && player.playVideo) player.playVideo();
-                }}
-
-                iniciarVozIA(false);
-
                 var tag = document.createElement('script');
                 tag.src = "https://www.youtube.com/iframe_api";
                 var firstScriptTag = document.getElementsByTagName('script')[0];
                 firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
 
+                var player;
                 function onYouTubeIframeAPIReady() {{
                     player = new YT.Player('ytplayer', {{
                         height: '10',
@@ -550,7 +529,7 @@ def render_rocola():
                         playerVars: {{ 'autoplay': 1, 'controls': 0, 'rel': 0 }},
                         events: {{
                             'onReady': function(event) {{
-                                event.target.setVolume(audioVozObj && !audioVozObj.paused ? 32 : 75);
+                                event.target.setVolume({volumen_pista});
                                 event.target.setPlaybackRate({velocidad_pista});
                                 event.target.playVideo();
                             }},
@@ -564,7 +543,7 @@ def render_rocola():
                 }}
             </script>
             """
-            components.html(escenario_animado_html, height=215)
+            components.html(escenario_animado_html, height=185)
 
             restante_preview = max(0, tiempo_total_permitido - transcurrido)
             progreso = min(1.0, max(0.0, transcurrido / max(1, tiempo_total_permitido)))

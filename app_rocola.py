@@ -26,7 +26,7 @@ try:
 except ImportError:
     GENAI_DISPONIBLE = False
 
-st.set_page_config(page_title="Oráculo IA en Vivo - TikTok Live", page_icon="🔮", layout="wide")
+st.set_page_config(page_title="Oráculo Zodiacal IA - TikTok Live", page_icon="🔮", layout="wide")
 
 st.markdown("""
     <style>
@@ -55,6 +55,16 @@ st.markdown("""
         font-weight: 800;
         letter-spacing: 1px;
     }
+    .zodiac-badge {
+        background: #1E293B;
+        color: #38BDF8;
+        border: 1px solid #38BDF8;
+        padding: 4px 14px;
+        border-radius: 20px;
+        font-size: 0.85rem;
+        font-weight: 800;
+        margin-left: 8px;
+    }
     .vip-badge {
         background: linear-gradient(90deg, #FFD700, #F59E0B);
         color: #000000;
@@ -71,7 +81,7 @@ st.markdown("""
         border-radius: 14px;
         padding: 16px 20px;
         margin-top: 14px;
-        font-size: 1.15rem;
+        font-size: 1.12rem;
         line-height: 1.55;
         color: #F8FAFC;
     }
@@ -95,15 +105,15 @@ st.markdown("""
         padding: 12px 16px;
         border-radius: 14px;
         text-align: center;
-        font-size: 1.04rem;
+        font-size: 1.02rem;
         margin-bottom: 16px;
     }
     </style>
 """, unsafe_allow_html=True)
 
-ENCABEZADOS_10 = [
+ENCABEZADOS_11 = [
     "id", "timestamp", "usuario_id", "usuario_nombre",
-    "tipo", "consulta", "estado", "vip", "respuesta_ia", "porcentaje"
+    "tipo", "consulta", "estado", "vip", "respuesta_ia", "porcentaje", "signo"
 ]
 
 @st.cache_resource
@@ -127,8 +137,8 @@ def conectar_sheets():
     try:
         ws = sh.worksheet("OraculoLive")
     except gspread.WorksheetNotFound:
-        ws = sh.add_worksheet(title="OraculoLive", rows="5000", cols="10")
-        ws.append_row(ENCABEZADOS_10)
+        ws = sh.add_worksheet(title="OraculoLive", rows="5000", cols="11")
+        ws.append_row(ENCABEZADOS_11)
     return ws
 
 ws = conectar_sheets()
@@ -168,6 +178,7 @@ def consultar_oraculo_y_voz(
     usuario: str,
     tipo: str,
     consulta: str,
+    signo: str,
     porcentaje: int,
     es_vip: bool,
     voz_codigo: str,
@@ -175,10 +186,13 @@ def consultar_oraculo_y_voz(
     tono: str,
     narrar_gratis: bool
 ) -> tuple[str, str]:
-    """Genera el veredicto con Gemini y el audio narrado en Base64."""
+    """Genera lectura astral profunda con Gemini cruzando signo zodiacal y consulta."""
+    tiene_signo = "No Indicado" not in signo
+    contexto_signo = f" bajo la influencia de {signo}" if tiene_signo else ""
+
     veredicto = (
-        f"{usuario}, las cartas marcan un {porcentaje}% de energía en {tipo.lower()}. "
-        f"Se acerca una señal clara sobre {consulta}; mantente atento hoy."
+        f"{usuario}, los astros{contexto_signo} marcan un {porcentaje}% de intensidad en {tipo.lower()}. "
+        f"Respecto a {consulta}, se abre un ciclo decisivo en los próximos días."
     )
 
     api_key = obtener_clave_gemini()
@@ -187,18 +201,25 @@ def consultar_oraculo_y_voz(
             client_ai = genai.Client(api_key=api_key)
             if es_vip:
                 prompt = (
-                    f"Eres un Oráculo místico, carismático y entretenido en un TikTok Live. "
-                    f"El espectador '{usuario}' desbloqueó una LECTURA VIP sobre {tipo}: '{consulta}' "
-                    f"(afinidad/energía marcada: {porcentaje}%). "
-                    f"Dale una predicción personalizada, directa y atrapante en máximo 45 palabras, "
-                    f"incluyendo al final 2 números de la suerte. Sin emojis ni asteriscos."
+                    f"Eres un Astrólogo y Oráculo místico experto en un TikTok Live. "
+                    f"El espectador '{usuario}' desbloqueó una LECTURA VIP PROFUNDA sobre {tipo}: '{consulta}'. "
+                    f"Horóscopo/Signo detectado: '{signo}'. Energía astral marcada: {porcentaje}%. "
+                    f"Si indicó uno o dos signos zodiacales, analiza brevemente la química de sus elementos (Fuego, Tierra, Aire o Agua) "
+                    f"y su energía planetaria; si no indicó signo, lee su energía personal. "
+                    f"Entrega una revelación profunda, cautivadora y directa en máximo 55 palabras, "
+                    f"cerrando con 2 números de la suerte y un consejo clave. Sin emojis ni asteriscos."
                 )
             else:
+                instruccion_signo = (
+                    f"Usa la energía del signo '{signo}' (su elemento y temperamento) para hacer la lectura profunda y certera."
+                    if tiene_signo else
+                    "Menciona que si escribe su signo zodiacal la lectura será aún más exacta."
+                )
                 prompt = (
-                    f"Eres un Oráculo místico y divertido en un TikTok Live. "
-                    f"Responde rápido al espectador '{usuario}' sobre {tipo}: '{consulta}' "
-                    f"(marcador: {porcentaje}%). Máximo 24 palabras, directo y con suspenso. "
-                    f"Termina invitándolo a enviar un regalo para su lectura VIP. Sin emojis ni asteriscos."
+                    f"Eres un Astrólogo y Oráculo místico en un TikTok Live. "
+                    f"Responde a '{usuario}' sobre {tipo}: '{consulta}' (marcador astral: {porcentaje}%). "
+                    f"{instruccion_signo} Máximo 32 palabras, tono envolvente y directo. "
+                    f"Sin emojis ni asteriscos."
                 )
             resp = client_ai.models.generate_content(
                 model="gemini-2.5-flash",
@@ -275,7 +296,7 @@ def avanzar_siguiente_lectura(df: pd.DataFrame):
 
 # ---------------- PANEL LATERAL DEL ORÁCULO ----------------
 with st.sidebar:
-    st.header("🔮 Configuración del Oráculo")
+    st.header("🔮 Configuración Astral")
 
     narrar_todas = st.toggle("Narrar con voz también las consultas gratis", value=True)
     voces_oraculo = {
@@ -286,17 +307,17 @@ with st.sidebar:
     voz_sel = st.selectbox("Voz del Oráculo IA", list(voces_oraculo.keys()))
     voz_code, ritmo_voz, tono_voz = voces_oraculo[voz_sel]
 
-    tiempo_gratis = st.slider("Segundos en pantalla (Consulta Gratis)", min_value=10, max_value=45, value=18)
-    tiempo_vip = st.slider("Segundos en pantalla (Lectura VIP 👑)", min_value=15, max_value=60, value=30)
+    tiempo_gratis = st.slider("Segundos en pantalla (Consulta Gratis)", min_value=12, max_value=45, value=20)
+    tiempo_vip = st.slider("Segundos en pantalla (Lectura VIP 👑)", min_value=18, max_value=65, value=32)
 
     st.divider()
     if st.button("⏭️ Siguiente Consulta Ahora", type="primary", use_container_width=True):
         avanzar_siguiente_lectura(pd.DataFrame(obtener_datos_seguros(forzar=True)))
         st.rerun()
 
-    if st.button("🗑️ Limpiar Historial", use_container_width=True):
+    if st.button("🗑️ Reiniciar Hoja (11 Columnas)", use_container_width=True):
         ws.clear()
-        ws.append_row(ENCABEZADOS_10)
+        ws.append_row(ENCABEZADOS_11)
         st.session_state.lectura_actual_id = None
         st.session_state.respaldo_oraculo = []
         st.session_state.ts_lectura_oraculo = 0.0
@@ -304,11 +325,11 @@ with st.sidebar:
 
 st.markdown("""
 <div class="cmd-banner">
-    🔮 <b>Pregunta al Oráculo en el chat:</b>
-    <code>!amor nombre</code> &nbsp;|&nbsp;
-    <code>!suerte</code> &nbsp;|&nbsp;
-    <code>!futuro</code> &nbsp;|&nbsp;
-    🎁 <b>Envía un regalo:</b> <b>👑 LECTURA VIP #1 + Números de la Suerte</b>
+    🔮 <b>Pon tu signo para lectura profunda:</b>
+    <code>!amor Escorpio con Leo</code> &nbsp;|&nbsp;
+    <code>!suerte Tauro</code> &nbsp;|&nbsp;
+    <code>!futuro Géminis</code> &nbsp;|&nbsp;
+    🎁 <b>Regalo = 👑 Carta Astral VIP #1</b>
 </div>
 """, unsafe_allow_html=True)
 
@@ -321,6 +342,7 @@ veredicto_activo = ""
 usuario_activo = ""
 tipo_activo = ""
 consulta_activa = ""
+signo_activo = "✨ Signo No Indicado"
 porcentaje_activo = 50
 es_vip_activo = False
 
@@ -333,6 +355,7 @@ if not df_base.empty and "estado" in df_base.columns:
         usuario_activo = str(fila["usuario_nombre"])
         tipo_activo = str(fila["tipo"]).upper()
         consulta_activa = str(fila["consulta"])
+        signo_activo = str(fila.get("signo") or "✨ Signo No Indicado")
         porcentaje_activo = int(fila.get("porcentaje") or 75)
         es_vip_activo = str(fila.get("vip", "NO")).upper() == "SI"
 
@@ -341,6 +364,7 @@ if not df_base.empty and "estado" in df_base.columns:
             usuario_activo,
             tipo_activo,
             consulta_activa,
+            signo_activo,
             porcentaje_activo,
             es_vip_activo,
             voz_code,
@@ -357,7 +381,6 @@ with col_main:
         color_orbe = "#F59E0B" if es_vip_activo else "#A855F7"
         color_sec = "#EF4444" if tipo_activo == "AMOR" else ("#10B981" if tipo_activo == "SUERTE" else "#38BDF8")
 
-        # Bola de cristal animada + Reproductor de Voz IA fuera del ciclo de refresco
         orbe_html = f"""
         <div class="crystal-stage">
             <div class="orb-container">
@@ -367,7 +390,7 @@ with col_main:
             </div>
             <div class="orb-details">
                 <div style="color: {color_sec}; font-weight: 900; font-size: 0.82rem; letter-spacing: 1.5px;">
-                    ENERGÍA DETECTADA EN {tipo_activo}
+                    {tipo_activo} &nbsp;•&nbsp; {signo_activo.upper()}
                 </div>
                 <div style="color: #FFFFFF; font-size: 1.65rem; font-weight: 900; margin: 4px 0 10px 0;">
                     @{usuario_activo}
@@ -377,7 +400,7 @@ with col_main:
                 </div>
                 <div style="margin-top: 12px;">
                     <button onclick="hablarOraculo(true)" style="background: linear-gradient(90deg, {color_orbe}, {color_sec}); border: none; color: #FFF; font-weight: bold; padding: 6px 14px; border-radius: 8px; cursor: pointer; font-size: 0.82rem;">
-                        🔊 Escuchar / Repetir Voz del Oráculo
+                        🔊 Escuchar / Repetir Voz Astral
                     </button>
                 </div>
             </div>
@@ -480,7 +503,7 @@ def render_oraculo_sincronizado():
 
     with col_main:
         if df.empty or "estado" not in df.columns:
-            st.info("🔮 Oráculo listo. ¡Escribe **!amor [nombre]**, **!suerte** o **!futuro** en el chat!")
+            st.info("🔮 Oráculo listo. ¡Escribe **!amor [tu signo]**, **!suerte [tu signo]** o **!futuro [tu signo]**!")
         else:
             df["estado"] = df["estado"].astype(str).str.strip()
             mostrando_df = df[df["estado"] == "mostrando"]
@@ -502,6 +525,7 @@ def render_oraculo_sincronizado():
                 usuario = str(actual["usuario_nombre"])
                 tipo = str(actual["tipo"]).upper()
                 consulta = str(actual["consulta"])
+                signo = str(actual.get("signo") or "✨ Signo No Indicado")
                 es_vip = str(actual.get("vip", "NO")).upper() == "SI"
 
                 duracion_turno = tiempo_vip if es_vip else tiempo_gratis
@@ -518,6 +542,7 @@ def render_oraculo_sincronizado():
                 <div class="{clase_card}">
                     <div>
                         <span class="type-badge">✨ {tipo}</span>
+                        <span class="zodiac-badge">{signo}</span>
                         {badge_vip}
                     </div>
                     <p style="margin: 12px 0 0 0; color: #CBD5E1; font-size: 1rem;">
@@ -533,17 +558,17 @@ def render_oraculo_sincronizado():
                 progreso = min(1.0, max(0.0, transcurrido / max(1, duracion_turno)))
                 st.progress(progreso, text=f"⏳ Siguiente consulta en {restante}s")
             else:
-                st.info("⏳ Esperando preguntas en el chat (`!amor`, `!suerte`, `!futuro`)...")
+                st.info("⏳ Esperando preguntas en el chat (`!amor Aries`, `!suerte Leo`, `!futuro Piscis`)...")
 
     with col_queue:
         if df.empty or "estado" not in df.columns:
             st.subheader("📜 Consultas en Espera (0)")
-            st.caption("Envía `!amor` o `!suerte` en el chat.")
+            st.caption("Envía `!amor [signo]` o `!suerte [signo]` en el chat.")
         else:
             en_cola_df = df[df["estado"].astype(str).str.strip() == "en_cola"].copy()
             st.subheader(f"📜 Consultas en Espera ({len(en_cola_df)})")
             if en_cola_df.empty:
-                st.caption("Cola vacía. ¡Escribe `!amor` o `!suerte` en el chat!")
+                st.caption("Cola vacía. ¡Escribe `!amor` o `!suerte` con tu signo en el chat!")
             else:
                 en_cola_df["es_vip"] = en_cola_df["vip"].astype(str).str.upper() == "SI"
                 en_cola_df = en_cola_df.sort_values(by=["es_vip", "timestamp"], ascending=[False, True])
@@ -551,9 +576,10 @@ def render_oraculo_sincronizado():
                     es_vip_item = item["es_vip"]
                     clase_css = "queue-item-vip" if es_vip_item else "queue-item"
                     etiqueta = "👑 #1 VIP • " if es_vip_item else f"#{idx} • "
+                    signo_item = item.get("signo") or ""
                     st.markdown(f"""
                     <div class="{clase_css}">
-                        <div style="font-weight: bold; font-size: 0.98rem;">{etiqueta}[{item['tipo']}] @{item['usuario_nombre']}</div>
+                        <div style="font-weight: bold; font-size: 0.98rem;">{etiqueta}[{item['tipo']}] @{item['usuario_nombre']} <span style="color:#38BDF8; font-size:0.85rem;">({signo_item})</span></div>
                         <div style="font-size: 0.86rem; color: #94A3B8; margin-top: 3px;">
                             "{item['consulta']}"
                         </div>

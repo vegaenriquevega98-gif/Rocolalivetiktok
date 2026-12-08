@@ -183,7 +183,7 @@ with st.sidebar:
     mostrar_karaoke = st.toggle("Mostrar pantalla Karaoke (Letra)", value=True)
     max_segundos_preview = st.slider("Segundos base por canción", min_value=15, max_value=60, value=25)
     bono_regalo_seg = st.number_input("Segundos extra por regalo", min_value=5, max_value=60, value=15, step=5)
-    velocidad_pista = st.select_slider("Velocidad de pista", options=[1.0, 1.04, 1.06, 1.08], value=1.05)
+    velocidad_pista = st.select_slider("Velocidad de pista", options=[1.0, 1.04, 1.06, 1.08], value=1.06)
 
     st.divider()
     skips_necesarios = st.number_input("Votos !skip para saltar", min_value=1, max_value=50, value=3)

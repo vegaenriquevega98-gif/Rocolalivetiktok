@@ -125,15 +125,23 @@ def conectar_sheets():
 
 ws = conectar_sheets()
 
+# Caché de 4 segundos: reduce el consumo a máximo 15 lecturas/minuto (evita error 429)
+@st.cache_data(ttl=4, show_spinner=False)
+def leer_registros_cacheados() -> list[dict]:
+    return ws.get_all_records()
+
+def limpiar_cache_y_recargar():
+    leer_registros_cacheados.clear()
+    st.rerun()
+
 def obtener_clave_gemini() -> str:
     for clave in ("GEMINI_API_KEY", "gemini_api_key", "GOOGLE_API_KEY"):
         if clave in st.secrets and str(st.secrets[clave]).strip():
             return str(st.secrets[clave]).strip()
     return ""
 
-@st.cache_data(ttl=900)
+@st.cache_data(ttl=900, show_spinner=False)
 def obtener_stream_audio_directo(youtube_id: str) -> str:
-    """Extrae la URL directa del audio para aplicarle Pitch Shift real."""
     url = f"https://www.youtube.com/watch?v={youtube_id}"
     ydl_opts = {
         "format": "bestaudio[ext=m4a]/bestaudio/best",
@@ -150,7 +158,7 @@ def obtener_stream_audio_directo(youtube_id: str) -> str:
         pass
     return ""
 
-@st.cache_data(ttl=600)
+@st.cache_data(ttl=600, show_spinner=False)
 def generar_narrador_base64(
     song_id: str,
     usuario: str,
@@ -160,7 +168,6 @@ def generar_narrador_base64(
     tono: str,
     usar_gemini: bool
 ) -> tuple[str, str]:
-    """Genera la presentación corta del Narrador DJ en Base64."""
     guion = (
         f"¡Atención mi gente en el live! Esta va dedicada especialmente para {usuario}, "
         f"pidiendo {pedido}. ¡Súbele el volumen!"
@@ -242,6 +249,8 @@ def avanzar_siguiente_cancion(df: pd.DataFrame, motivo="reproducida"):
             st.session_state.cancion_actual_id = str(siguiente["id"])
             st.session_state.inicio_reproduccion = time.time()
 
+    leer_registros_cacheados.clear()
+
 # ---------------- PANEL LATERAL DEL DJ ----------------
 with st.sidebar:
     st.header("🎛️ Narrador DJ & Voz Canción")
@@ -285,14 +294,14 @@ with st.sidebar:
     skips_necesarios = st.number_input("Votos !skip para saltar", min_value=1, max_value=50, value=3)
 
     if st.button("⏭️ Siguiente Pista Ahora", type="primary", use_container_width=True):
-        avanzar_siguiente_cancion(pd.DataFrame(ws.get_all_records()), motivo="saltada_dj")
-        st.rerun()
+        avanzar_siguiente_cancion(pd.DataFrame(leer_registros_cacheados()), motivo="saltada_dj")
+        limpiar_cache_y_recargar()
 
     if st.button("🗑️ Limpiar Cola", use_container_width=True):
         ws.clear()
         ws.append_row(ENCABEZADOS_12)
         st.session_state.cancion_actual_id = None
-        st.rerun()
+        limpiar_cache_y_recargar()
 
 st.markdown(f"""
 <div class="cmd-banner">
@@ -302,9 +311,9 @@ st.markdown(f"""
 </div>
 """, unsafe_allow_html=True)
 
-# Lectura inicial fuera del fragmento de 2s para que ni el Narrador ni la Canción se corten
+# Una única lectura cacheada compartida por toda la pantalla
 try:
-    datos_base = ws.get_all_records()
+    datos_base = leer_registros_cacheados()
 except Exception:
     datos_base = []
 
@@ -346,7 +355,6 @@ else:
 col_player, col_queue = st.columns([6, 4], gap="large")
 
 with col_player:
-    # Bloque estático de Cabina DJ + Narrador + Audio con Pitch Shift (fuera del refresco de 2s)
     if song_id_activo:
         guion_js = guion_narrador_activo.replace('"', "'").replace("\n", " ")
         usar_narrador_js = "true" if activar_narrador else "false"
@@ -496,7 +504,6 @@ with col_player:
             var narradorObj = null;
 
             function ajustarVolumenMusica(vol) {{
-                // vol entre 0.0 y 1.0
                 if (!usandoYoutubeFallback && audioEl) {{
                     audioEl.volume = vol;
                 }} else if (ytPlayer && ytPlayer.setVolume) {{
@@ -524,7 +531,6 @@ with col_player:
                         statusEl.innerText = "🎛️ Canción con voz modificada (" + pitchRate + "x)";
                     }};
                     narradorObj.play().catch(function() {{
-                        // Respaldo con síntesis nativa del navegador si el MP3 requiere toque
                         hablarSintesisNavegador(clave);
                     }});
                 }} else {{
@@ -618,108 +624,102 @@ with col_player:
         """
         components.html(escenario_completo_html, height=215)
 
-    # Fragmento cada 2 segundos para la tarjeta, temporizador y cola
-    @st.fragment(run_every=2)
-    def render_estado_y_cola():
-        try:
-            datos = ws.get_all_records()
-        except Exception as e:
-            st.warning(f"Sincronizando... ({e})")
-            return
+# Un único fragmento cada 4 segundos usando la caché (máximo 15 lecturas/min)
+@st.fragment(run_every=4)
+def render_panel_sincronizado():
+    try:
+        datos = leer_registros_cacheados()
+    except Exception as e:
+        st.info(f"⏳ Esperando recuperación de cuota de Google Sheets (10s)... ({e})")
+        return
 
-        df = pd.DataFrame(datos)
+    df = pd.DataFrame(datos)
+
+    with col_player:
         if df.empty or "estado" not in df.columns:
             st.info("🎧 Rocola DJ lista. ¡Escribe **!pedir [canción]** en el chat de TikTok!")
-            return
-
-        df["estado"] = df["estado"].astype(str).str.strip()
-        sonando_df = df[df["estado"] == "sonando"]
-        en_cola_df = df[df["estado"] == "en_cola"].copy()
-
-        if sonando_df.empty and not en_cola_df.empty:
-            avanzar_siguiente_cancion(df, motivo="reproducida")
-            st.rerun()
-
-        if not sonando_df.empty:
-            actual = sonando_df.iloc[0]
-            song_id = str(actual["id"])
-
-            if st.session_state.cancion_actual_id != song_id:
-                st.session_state.cancion_actual_id = song_id
-                st.session_state.inicio_reproduccion = time.time()
-                st.rerun()
-
-            titulo = str(actual["titulo_oficial"])
-            pedida_por = str(actual["usuario_nombre"])
-            es_vip = str(actual.get("vip", "NO")).upper() == "SI"
-            skips_actuales = int(actual.get("skips") or 0)
-            duracion_video = int(actual.get("duracion_seg") or 180)
-            extra_seg = int(actual.get("extra_seg") or 0)
-
-            tiempo_total_permitido = min(duracion_video, max_segundos_preview + extra_seg)
-            transcurrido = int(time.time() - st.session_state.inicio_reproduccion)
-
-            if skips_actuales >= skips_necesarios:
-                avanzar_siguiente_cancion(df, motivo="saltada_chat")
-                st.rerun()
-            elif transcurrido >= tiempo_total_permitido:
-                avanzar_siguiente_cancion(df, motivo="preview_completado")
-                st.rerun()
-
-            badge_vip = '<span class="vip-badge">👑 VIP</span>' if es_vip else ""
-            badge_bonus = f'<span class="bonus-badge">🎁 +{extra_seg}s EXTRA</span>' if extra_seg > 0 else ""
-
-            st.markdown(f"""
-            <div class="now-playing-card">
-                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
-                    <span class="shield-badge">🎛️ NARRADOR DJ + VOZ {factor_pitch}x</span>
-                    <div>{badge_vip}{badge_bonus}</div>
-                </div>
-                <h2 style="margin: 10px 0 4px 0; font-size: 1.5rem;">{titulo}</h2>
-                <p style="margin: 0; color: #CBD5E1; font-size: 1.02rem;">
-                    Pedida por: <b style="color: #38BDF8;">@{pedida_por}</b> &nbsp;•&nbsp;
-                    <code>!skip</code>: <b>{skips_actuales}/{skips_necesarios}</b>
-                </p>
-            </div>
-            """, unsafe_allow_html=True)
-
-            restante_preview = max(0, tiempo_total_permitido - transcurrido)
-            progreso = min(1.0, max(0.0, transcurrido / max(1, tiempo_total_permitido)))
-            texto_extra = f" (incluye +{extra_seg}s de regalo)" if extra_seg > 0 else ""
-            st.progress(progreso, text=f"⏱️ Cambio automático en {restante_preview}s{texto_extra}")
         else:
-            st.info("⏳ Esperando pedidos en el chat...")
+            df["estado"] = df["estado"].astype(str).str.strip()
+            sonando_df = df[df["estado"] == "sonando"]
+            en_cola_df = df[df["estado"] == "en_cola"].copy()
 
-    render_estado_y_cola()
+            if sonando_df.empty and not en_cola_df.empty:
+                avanzar_siguiente_cancion(df, motivo="reproducida")
+                st.rerun()
 
-with col_queue:
-    @st.fragment(run_every=3)
-    def render_cola_lateral():
-        try:
-            datos_q = ws.get_all_records()
-            df_q = pd.DataFrame(datos_q)
-        except Exception:
-            return
-        if df_q.empty or "estado" not in df_q.columns:
-            return
-        en_cola_df = df_q[df_q["estado"].astype(str).str.strip() == "en_cola"].copy()
-        st.subheader(f"📋 Próximas en Cola ({len(en_cola_df)})")
-        if en_cola_df.empty:
-            st.caption("Cola vacía. ¡Escribe `!pedir` en el chat!")
-        else:
-            en_cola_df["es_vip"] = en_cola_df["vip"].astype(str).str.upper() == "SI"
-            en_cola_df = en_cola_df.sort_values(by=["es_vip", "timestamp"], ascending=[False, True])
-            for idx, (_, item) in enumerate(en_cola_df.head(8).iterrows(), start=1):
-                es_vip_item = item["es_vip"]
-                clase_css = "queue-item-vip" if es_vip_item else "queue-item"
-                etiqueta = "👑 #1 VIP • " if es_vip_item else f"#{idx} • "
+            if not sonando_df.empty:
+                actual = sonando_df.iloc[0]
+                song_id = str(actual["id"])
+
+                if st.session_state.cancion_actual_id != song_id:
+                    st.session_state.cancion_actual_id = song_id
+                    st.session_state.inicio_reproduccion = time.time()
+                    st.rerun()
+
+                titulo = str(actual["titulo_oficial"])
+                pedida_por = str(actual["usuario_nombre"])
+                es_vip = str(actual.get("vip", "NO")).upper() == "SI"
+                skips_actuales = int(actual.get("skips") or 0)
+                duracion_video = int(actual.get("duracion_seg") or 180)
+                extra_seg = int(actual.get("extra_seg") or 0)
+
+                tiempo_total_permitido = min(duracion_video, max_segundos_preview + extra_seg)
+                transcurrido = int(time.time() - st.session_state.inicio_reproduccion)
+
+                if skips_actuales >= skips_necesarios:
+                    avanzar_siguiente_cancion(df, motivo="saltada_chat")
+                    st.rerun()
+                elif transcurrido >= tiempo_total_permitido:
+                    avanzar_siguiente_cancion(df, motivo="preview_completado")
+                    st.rerun()
+
+                badge_vip = '<span class="vip-badge">👑 VIP</span>' if es_vip else ""
+                badge_bonus = f'<span class="bonus-badge">🎁 +{extra_seg}s EXTRA</span>' if extra_seg > 0 else ""
+
                 st.markdown(f"""
-                <div class="{clase_css}">
-                    <div style="font-weight: bold; font-size: 1rem;">{etiqueta}{item['titulo_oficial']}</div>
-                    <div style="font-size: 0.88rem; color: #94A3B8; margin-top: 3px;">
-                        👤 @{item['usuario_nombre']}
+                <div class="now-playing-card">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
+                        <span class="shield-badge">🎛️ NARRADOR DJ + VOZ {factor_pitch}x</span>
+                        <div>{badge_vip}{badge_bonus}</div>
                     </div>
+                    <h2 style="margin: 10px 0 4px 0; font-size: 1.5rem;">{titulo}</h2>
+                    <p style="margin: 0; color: #CBD5E1; font-size: 1.02rem;">
+                        Pedida por: <b style="color: #38BDF8;">@{pedida_por}</b> &nbsp;•&nbsp;
+                        <code>!skip</code>: <b>{skips_actuales}/{skips_necesarios}</b>
+                    </p>
                 </div>
                 """, unsafe_allow_html=True)
 
-    render_cola_lateral()
+                restante_preview = max(0, tiempo_total_permitido - transcurrido)
+                progreso = min(1.0, max(0.0, transcurrido / max(1, tiempo_total_permitido)))
+                texto_extra = f" (incluye +{extra_seg}s de regalo)" if extra_seg > 0 else ""
+                st.progress(progreso, text=f"⏱️ Cambio automático en {restante_preview}s{texto_extra}")
+            else:
+                st.info("⏳ Esperando pedidos en el chat...")
+
+    with col_queue:
+        if df.empty or "estado" not in df.columns:
+            st.subheader("📋 Próximas en Cola (0)")
+            st.caption("Cola vacía. ¡Escribe `!pedir` en el chat!")
+        else:
+            en_cola_df = df[df["estado"].astype(str).str.strip() == "en_cola"].copy()
+            st.subheader(f"📋 Próximas en Cola ({len(en_cola_df)})")
+            if en_cola_df.empty:
+                st.caption("Cola vacía. ¡Escribe `!pedir` en el chat!")
+            else:
+                en_cola_df["es_vip"] = en_cola_df["vip"].astype(str).str.upper() == "SI"
+                en_cola_df = en_cola_df.sort_values(by=["es_vip", "timestamp"], ascending=[False, True])
+                for idx, (_, item) in enumerate(en_cola_df.head(8).iterrows(), start=1):
+                    es_vip_item = item["es_vip"]
+                    clase_css = "queue-item-vip" if es_vip_item else "queue-item"
+                    etiqueta = "👑 #1 VIP • " if es_vip_item else f"#{idx} • "
+                    st.markdown(f"""
+                    <div class="{clase_css}">
+                        <div style="font-weight: bold; font-size: 1rem;">{etiqueta}{item['titulo_oficial']}</div>
+                        <div style="font-size: 0.88rem; color: #94A3B8; margin-top: 3px;">
+                            👤 @{item['usuario_nombre']}
+                        </div>
+                    </div>
+                    """, unsafe_allow_html=True)
+
+render_panel_sincronizado()

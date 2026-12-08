@@ -1,12 +1,17 @@
 import asyncio
 import base64
 import time
-import edge_tts
 import streamlit as st
 import streamlit.components.v1 as components
 import pandas as pd
 import gspread
 from google.oauth2.service_account import Credentials
+
+try:
+    import edge_tts
+    EDGE_TTS_DISPONIBLE = True
+except ImportError:
+    EDGE_TTS_DISPONIBLE = False
 
 st.set_page_config(page_title="Rocola Karaoke IA TikTok Live", page_icon="🎤", layout="wide")
 
@@ -86,7 +91,14 @@ def conectar_sheets():
         "https://www.googleapis.com/auth/spreadsheets",
         "https://www.googleapis.com/auth/drive"
     ]
-    creds_dict = dict(st.secrets["gcp_service_account"])
+    if "gcp_service_account" in st.secrets:
+        creds_dict = dict(st.secrets["gcp_service_account"])
+    elif "gsheets" in st.secrets:
+        creds_dict = dict(st.secrets["gsheets"])
+    else:
+        st.error("Falta configurar [gcp_service_account] en los Secrets de Streamlit Cloud.")
+        st.stop()
+
     creds = Credentials.from_service_account_info(creds_dict, scopes=scopes)
     gc = gspread.authorize(creds)
     sheet_name = st.secrets.get("sheet_name", "NOMBRE_DE_TU_HOJA")
@@ -100,9 +112,10 @@ def conectar_sheets():
 
 ws = conectar_sheets()
 
-# Generador cacheado de Voz IA Rítmica (edge-tts) en Base64 para sonar encima de la pista
 @st.cache_data(ttl=600)
 def generar_audio_voz_ia(song_id: str, usuario: str, pedido: str, voz_codigo: str, ritmo: str, tono: str) -> str:
+    if not EDGE_TTS_DISPONIBLE:
+        return ""
     guion = (
         f"¡Atención mi gente en el live! Esta pista va dedicada especialmente para {usuario}. "
         f"Sonando ahora al ritmo de {pedido}. ¡Súbele el volumen y deja tu like en pantalla!"
@@ -113,7 +126,12 @@ def generar_audio_voz_ia(song_id: str, usuario: str, pedido: str, voz_codigo: st
         comm = edge_tts.Communicate(text=guion, voice=voz_codigo, rate=ritmo, pitch=tono)
         await comm.save(archivo_tmp)
 
-    asyncio.run(_sintetizar())
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(_sintetizar())
+    finally:
+        loop.close()
+
     with open(archivo_tmp, "rb") as f:
         return base64.b64encode(f.read()).decode("utf-8")
 
@@ -145,7 +163,14 @@ def avanzar_siguiente_cancion(df: pd.DataFrame, motivo="reproducida"):
 # ---------------- PANEL LATERAL DEL DJ ----------------
 with st.sidebar:
     st.header("🎤 Voz IA & Escudo Copyright")
-    activar_voz_ia = st.toggle("Activar Voz IA Rítmica encima de pista", value=True)
+    if not EDGE_TTS_DISPONIBLE:
+        st.warning("edge-tts no instalado aún en requirements.txt. La pista sonará sin voz IA.")
+
+    activar_voz_ia = st.toggle(
+        "Activar Voz IA Rítmica encima de pista",
+        value=EDGE_TTS_DISPONIBLE,
+        disabled=not EDGE_TTS_DISPONIBLE
+    )
     voces_disponibles = {
         "🔥 DJ Urbano Caribeño (Masculina)": ("es-DO-EmilioNeural", "+18%", "-4Hz"),
         "🤠 Vallenato / Colombiano (Masculina)": ("es-CO-GonzaloNeural", "+12%", "-2Hz"),
@@ -233,11 +258,12 @@ def render_rocola():
 
             badge_vip = '<span class="vip-badge">👑 VIP</span>' if es_vip else ""
             badge_bonus = f'<span class="bonus-badge">🎁 +{extra_seg}s EXTRA</span>' if extra_seg > 0 else ""
+            etiqueta_voz = "+ VOZ IA" if (activar_voz_ia and EDGE_TTS_DISPONIBLE) else ""
 
             st.markdown(f"""
             <div class="now-playing-card">
                 <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
-                    <span class="shield-badge">🎹 PISTA KARAOKE + VOZ IA ({velocidad_pista}x)</span>
+                    <span class="shield-badge">🎹 PISTA KARAOKE {etiqueta_voz} ({velocidad_pista}x)</span>
                     <div>{badge_vip}{badge_bonus}</div>
                 </div>
                 <h2 style="margin: 10px 0 4px 0; font-size: 1.55rem;">{titulo}</h2>
@@ -250,16 +276,16 @@ def render_rocola():
 
             st.write("")
 
-            # Generar audio de Voz IA en Base64 si está activado
             audio_tag_html = ""
-            if activar_voz_ia:
+            if activar_voz_ia and EDGE_TTS_DISPONIBLE:
                 try:
                     b64_audio = generar_audio_voz_ia(song_id, pedida_por, pedido_raw, voz_code, ritmo_voz, tono_voz)
-                    audio_tag_html = f"""
-                    <audio id="voz_ia_player" autoplay>
-                        <source src="data:audio/mp3;base64,{b64_audio}" type="audio/mp3">
-                    </audio>
-                    """
+                    if b64_audio:
+                        audio_tag_html = f"""
+                        <audio id="voz_ia_player" autoplay>
+                            <source src="data:audio/mp3;base64,{b64_audio}" type="audio/mp3">
+                        </audio>
+                        """
                 except Exception:
                     audio_tag_html = ""
 

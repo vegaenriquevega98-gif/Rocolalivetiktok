@@ -1,11 +1,14 @@
+import asyncio
+import base64
 import time
+import edge_tts
 import streamlit as st
 import streamlit.components.v1 as components
 import pandas as pd
 import gspread
 from google.oauth2.service_account import Credentials
 
-st.set_page_config(page_title="Rocola Anti-Copyright TikTok Live", page_icon="🎵", layout="wide")
+st.set_page_config(page_title="Rocola Karaoke IA TikTok Live", page_icon="🎤", layout="wide")
 
 st.markdown("""
     <style>
@@ -97,6 +100,23 @@ def conectar_sheets():
 
 ws = conectar_sheets()
 
+# Generador cacheado de Voz IA Rítmica (edge-tts) en Base64 para sonar encima de la pista
+@st.cache_data(ttl=600)
+def generar_audio_voz_ia(song_id: str, usuario: str, pedido: str, voz_codigo: str, ritmo: str, tono: str) -> str:
+    guion = (
+        f"¡Atención mi gente en el live! Esta pista va dedicada especialmente para {usuario}. "
+        f"Sonando ahora al ritmo de {pedido}. ¡Súbele el volumen y deja tu like en pantalla!"
+    )
+    archivo_tmp = f"/tmp/voz_{song_id}.mp3"
+
+    async def _sintetizar():
+        comm = edge_tts.Communicate(text=guion, voice=voz_codigo, rate=ritmo, pitch=tono)
+        await comm.save(archivo_tmp)
+
+    asyncio.run(_sintetizar())
+    with open(archivo_tmp, "rb") as f:
+        return base64.b64encode(f.read()).decode("utf-8")
+
 if "cancion_actual_id" not in st.session_state:
     st.session_state.cancion_actual_id = None
 if "inicio_reproduccion" not in st.session_state:
@@ -124,27 +144,26 @@ def avanzar_siguiente_cancion(df: pd.DataFrame, motivo="reproducida"):
 
 # ---------------- PANEL LATERAL DEL DJ ----------------
 with st.sidebar:
-    st.header("🛡️ Escudo Anti-Copyright")
-    max_segundos_preview = st.slider(
-        "Segundos base por canción (Preview)",
-        min_value=15, max_value=45, value=22
-    )
-    bono_regalo_seg = st.number_input(
-        "Segundos extra por regalo recibido",
-        min_value=5, max_value=60, value=15, step=5
-    )
-    velocidad_audio = st.select_slider(
-        "Velocidad / Tono (Altera huella acústica)",
-        options=[1.0, 1.05, 1.08, 1.10, 0.94],
-        value=1.08
-    )
-    ocultar_video = st.toggle("Ocultar videoclip (Solo ecualizador)", value=True)
+    st.header("🎤 Voz IA & Escudo Copyright")
+    activar_voz_ia = st.toggle("Activar Voz IA Rítmica encima de pista", value=True)
+    voces_disponibles = {
+        "🔥 DJ Urbano Caribeño (Masculina)": ("es-DO-EmilioNeural", "+18%", "-4Hz"),
+        "🤠 Vallenato / Colombiano (Masculina)": ("es-CO-GonzaloNeural", "+12%", "-2Hz"),
+        "💃 Animadora Latina (Femenina)": ("es-CO-SalomeNeural", "+15%", "+4Hz"),
+        "🎙️ Locutor Grave Profundo": ("es-MX-JorgeNeural", "+10%", "-12Hz"),
+    }
+    estilo_voz = st.selectbox("Estilo de Voz IA", list(voces_disponibles.keys()))
+    voz_code, ritmo_voz, tono_voz = voces_disponibles[estilo_voz]
+
+    mostrar_karaoke = st.toggle("Mostrar pantalla Karaoke (Letra)", value=True)
+    max_segundos_preview = st.slider("Segundos base por canción", min_value=15, max_value=60, value=25)
+    bono_regalo_seg = st.number_input("Segundos extra por regalo", min_value=5, max_value=60, value=15, step=5)
+    velocidad_pista = st.select_slider("Velocidad de pista", options=[1.0, 1.04, 1.06, 1.08], value=1.05)
 
     st.divider()
-    st.header("🎛️ Control de Cola")
     skips_necesarios = st.number_input("Votos !skip para saltar", min_value=1, max_value=50, value=3)
 
-    if st.button("⏭️ Siguiente Canción Ahora", type="primary", use_container_width=True):
+    if st.button("⏭️ Siguiente Pista Ahora", type="primary", use_container_width=True):
         avanzar_siguiente_cancion(pd.DataFrame(ws.get_all_records()), motivo="saltada_dj")
         st.rerun()
 
@@ -154,12 +173,11 @@ with st.sidebar:
         st.session_state.cancion_actual_id = None
         st.rerun()
 
-# ---------------- INSTRUCCIONES EN PANTALLA ----------------
 st.markdown(f"""
 <div class="cmd-banner">
-    🎵 <b>Pide canción:</b> <code>!pedir nombre y artista</code> &nbsp;|&nbsp;
+    🎤 <b>Rocola Karaoke IA:</b> <code>!pedir nombre y artista</code> &nbsp;|&nbsp;
     ⏭️ <b>Saltar:</b> <code>!skip</code> &nbsp;|&nbsp;
-    🎁 <b>Envía regalo:</b> <b>+{bono_regalo_seg}s extra</b> si suena tu tema o <b>Puesto #1 VIP</b> en cola
+    🎁 <b>Envía regalo:</b> <b>+{bono_regalo_seg}s extra</b> en vivo o <b>Puesto #1 VIP</b> en cola
 </div>
 """, unsafe_allow_html=True)
 
@@ -173,7 +191,7 @@ def render_rocola():
 
     df = pd.DataFrame(datos)
     if df.empty or "estado" not in df.columns:
-        st.info("🎧 Rocola abierta. ¡Escribe **!pedir [tu canción]** en el chat de TikTok!")
+        st.info("🎧 Rocola Karaoke IA lista. ¡Escribe **!pedir [canción]** en el chat de TikTok!")
         return
 
     df["estado"] = df["estado"].astype(str).str.strip()
@@ -192,6 +210,7 @@ def render_rocola():
             song_id = str(actual["id"])
             yt_id = str(actual["youtube_id"]).strip()
             titulo = str(actual["titulo_oficial"])
+            pedido_raw = str(actual["pedido"])
             pedida_por = str(actual["usuario_nombre"])
             es_vip = str(actual.get("vip", "NO")).upper() == "SI"
             skips_actuales = int(actual.get("skips") or 0)
@@ -218,10 +237,10 @@ def render_rocola():
             st.markdown(f"""
             <div class="now-playing-card">
                 <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
-                    <span class="shield-badge">🛡️ ESCUDO ACTIVO ({velocidad_audio}x)</span>
+                    <span class="shield-badge">🎹 PISTA KARAOKE + VOZ IA ({velocidad_pista}x)</span>
                     <div>{badge_vip}{badge_bonus}</div>
                 </div>
-                <h2 style="margin: 10px 0 4px 0; font-size: 1.6rem;">{titulo}</h2>
+                <h2 style="margin: 10px 0 4px 0; font-size: 1.55rem;">{titulo}</h2>
                 <p style="margin: 0; color: #CBD5E1; font-size: 1.05rem;">
                     Pedida por: <b style="color: #38BDF8;">@{pedida_por}</b> &nbsp;•&nbsp;
                     <code>!skip</code>: <b>{skips_actuales}/{skips_necesarios}</b>
@@ -231,31 +250,38 @@ def render_rocola():
 
             st.write("")
 
-            altura_iframe = "1px" if ocultar_video else "320px"
-            opacidad_iframe = "0" if ocultar_video else "1"
+            # Generar audio de Voz IA en Base64 si está activado
+            audio_tag_html = ""
+            if activar_voz_ia:
+                try:
+                    b64_audio = generar_audio_voz_ia(song_id, pedida_por, pedido_raw, voz_code, ritmo_voz, tono_voz)
+                    audio_tag_html = f"""
+                    <audio id="voz_ia_player" autoplay>
+                        <source src="data:audio/mp3;base64,{b64_audio}" type="audio/mp3">
+                    </audio>
+                    """
+                except Exception:
+                    audio_tag_html = ""
+
+            altura_iframe = "320px" if mostrar_karaoke else "1px"
+            opacidad_iframe = "1" if mostrar_karaoke else "0"
             visualizador_html = """
-            <div style="background: #131824; border: 2px solid #2E3748; border-radius: 14px; padding: 35px; text-align: center;">
-                <div style="display: flex; justify-content: center; align-items: flex-end; gap: 8px; height: 70px;">
+            <div style="background: #131824; border: 2px solid #2E3748; border-radius: 14px; padding: 30px; text-align: center;">
+                <div style="display: flex; justify-content: center; align-items: flex-end; gap: 8px; height: 65px;">
                     <div style="width: 12px; background: #8B5CF6; border-radius: 6px; animation: eq 0.6s infinite alternate;"></div>
                     <div style="width: 12px; background: #38BDF8; border-radius: 6px; animation: eq 0.4s infinite alternate;"></div>
                     <div style="width: 12px; background: #EC4899; border-radius: 6px; animation: eq 0.7s infinite alternate;"></div>
                     <div style="width: 12px; background: #10B981; border-radius: 6px; animation: eq 0.5s infinite alternate;"></div>
-                    <div style="width: 12px; background: #F59E0B; border-radius: 6px; animation: eq 0.45s infinite alternate;"></div>
-                    <div style="width: 12px; background: #8B5CF6; border-radius: 6px; animation: eq 0.65s infinite alternate;"></div>
                 </div>
-                <p style="color: #94A3B8; margin-top: 16px; font-weight: bold;">🎧 Audio en vivo con protección acústica activa</p>
-                <style>
-                    @keyframes eq {
-                        0% { height: 15px; }
-                        100% { height: 68px; }
-                    }
-                </style>
+                <p style="color: #94A3B8; margin-top: 14px; font-weight: bold;">🎤 Voz IA + Instrumental Karaoke en vivo</p>
+                <style>@keyframes eq { 0% { height: 15px; } 100% { height: 65px; } }</style>
             </div>
-            """ if ocultar_video else ""
+            """ if not mostrar_karaoke else ""
 
             player_html = f"""
+            {audio_tag_html}
             {visualizador_html}
-            <div style="height: {altura_iframe}; opacity: {opacidad_iframe}; overflow: hidden;">
+            <div style="height: {altura_iframe}; opacity: {opacidad_iframe}; overflow: hidden; border-radius: 14px; border: 2px solid #2E3748;">
                 <div id="ytplayer"></div>
             </div>
             <script>
@@ -273,12 +299,13 @@ def render_rocola():
                         playerVars: {{ 'autoplay': 1, 'controls': 1, 'rel': 0 }},
                         events: {{
                             'onReady': function(event) {{
-                                event.target.setPlaybackRate({velocidad_audio});
+                                event.target.setVolume(65);
+                                event.target.setPlaybackRate({velocidad_pista});
                                 event.target.playVideo();
                             }},
                             'onStateChange': function(event) {{
                                 if (event.data == YT.PlayerState.PLAYING) {{
-                                    event.target.setPlaybackRate({velocidad_audio});
+                                    event.target.setPlaybackRate({velocidad_pista});
                                 }}
                             }}
                         }}
@@ -286,7 +313,7 @@ def render_rocola():
                 }}
             </script>
             """
-            components.html(player_html, height=195 if ocultar_video else 340)
+            components.html(player_html, height=340 if mostrar_karaoke else 185)
 
             restante_preview = max(0, tiempo_total_permitido - transcurrido)
             progreso = min(1.0, max(0.0, transcurrido / max(1, tiempo_total_permitido)))

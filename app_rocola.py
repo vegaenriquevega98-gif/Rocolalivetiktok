@@ -3,6 +3,7 @@ import base64
 import datetime
 import html
 import io
+import random
 import time
 import streamlit as st
 import streamlit.components.v1 as components
@@ -78,6 +79,8 @@ if "ts_lectura_ia" not in st.session_state:
     st.session_state.ts_lectura_ia = 0.0
 if "pausa_cuota_hasta" not in st.session_state:
     st.session_state.pausa_cuota_hasta = 0.0
+if "pausa_gemini_hasta" not in st.session_state:
+    st.session_state.pausa_gemini_hasta = 0.0
 if "cache_respuestas_live" not in st.session_state:
     st.session_state.cache_respuestas_live = {}
 if "ultimo_error_gemini" not in st.session_state:
@@ -105,16 +108,58 @@ def obtener_datos_seguros(forzar: bool = False) -> tuple[list[dict], list[dict]]
             st.session_state.pausa_cuota_hasta = ahora + 20.0
         return st.session_state.respaldo_ia, st.session_state.respaldo_gifts
 
-def obtener_clave_gemini() -> str:
-    for clave in ("GEMINI_API_KEY", "gemini_api_key", "GOOGLE_API_KEY", "api_key"):
-        if clave in st.secrets and str(st.secrets[clave]).strip():
-            return str(st.secrets[clave]).strip()
+def obtener_claves_gemini() -> list[str]:
+    claves = []
+    nombres = (
+        "GEMINI_API_KEY", "GEMINI_API_KEY_2", "GEMINI_API_KEY_3",
+        "gemini_api_key", "gemini_api_key_2", "GOOGLE_API_KEY", "api_key"
+    )
+    for clave in nombres:
+        if clave in st.secrets:
+            val = str(st.secrets[clave]).strip()
+            if val and val not in claves:
+                claves.append(val)
     if "gcp_service_account" in st.secrets:
         sub = st.secrets["gcp_service_account"]
-        for clave in ("GEMINI_API_KEY", "gemini_api_key", "GOOGLE_API_KEY"):
-            if clave in sub and str(sub[clave]).strip():
-                return str(sub[clave]).strip()
-    return ""
+        for clave in ("GEMINI_API_KEY", "GEMINI_API_KEY_2", "gemini_api_key"):
+            if clave in sub:
+                val = str(sub[clave]).strip()
+                if val and val not in claves:
+                    claves.append(val)
+    return claves
+
+def generar_respaldo_local(usuario: str, pregunta: str, es_vip: bool, nombre_ia: str) -> str:
+    txt = pregunta.lower().strip()
+    if any(p in txt for p in ("hola", "saludo", "salúdame", "saludame", "buenas", "hey")):
+        opciones = [
+            f"Un saludo enorme para ti, @{usuario}. Bienvenido a la cabina de {nombre_ia}, qué bueno tenerte activo en el directo.",
+            f"¡Hola @{usuario}! Ya estás conectado en vivo con {nombre_ia}. Deja tu pregunta en el chat y la analizamos al instante."
+        ]
+    elif any(p in txt for p in ("quien eres", "qué eres", "que eres", "cómo funcionas", "como funcionas", "ia")):
+        opciones = [
+            f"Soy {nombre_ia}, tu asistente de inteligencia artificial en tiempo real. Leo el chat del directo y respondo tus preguntas con voz sintetizada.",
+            f"@{usuario}, soy {nombre_ia}, una IA conectada en vivo a esta transmisión. Escribe cualquier duda o tema y te respondo al momento."
+        ]
+    elif any(p in txt for p in ("consejo", "suerte", "futuro", "amor", "dinero", "exito", "éxito")):
+        opciones = [
+            f"@{usuario}, la clave hoy es la constancia: enfócate en una meta clara, elimina distracciones y da el primer paso sin esperar el momento perfecto.",
+            f"Mi lectura para ti, @{usuario}: vienen buenas oportunidades si mantienes disciplina y te rodeas de personas que sumen a tus proyectos."
+        ]
+    elif "?" in pregunta or "¿" in pregunta:
+        opciones = [
+            f"Buena pregunta, @{usuario}. En este momento tengo alta demanda en cabina, pero vuelve a enviarla en unos segundos y te doy el análisis completo.",
+            f"@{usuario}, tu pregunta sobre '{pregunta[:45]}' está buenísima. Quédate en el Live porque seguimos respondiendo todo en tiempo real."
+        ]
+    else:
+        opciones = [
+            f"Excelente aporte, @{usuario}. Gracias por participar en el chat y mantener la energía arriba en este directo.",
+            f"Te leo fuerte y claro en cabina, @{usuario}. Sigue comentando o deja una pregunta con signo de interrogación para analizarla en vivo."
+        ]
+
+    base = random.choice(opciones)
+    if es_vip:
+        base += " Muchas gracias por tu apoyo VIP en el directo, tienes prioridad máxima en cabina."
+    return base
 
 def generar_audio_voz(item_id: str, texto: str, voz_codigo: str, ritmo: str, tono: str) -> str:
     if EDGE_TTS_DISPONIBLE:
@@ -168,53 +213,67 @@ def responder_pregunta_en_vivo(
     es_pregunta_chat = "?" in pregunta or "¿" in pregunta
     respuesta = ""
     uso_gemini = False
-    api_key = obtener_clave_gemini()
+    claves_api = obtener_claves_gemini()
+    ahora_ts = time.time()
 
-    if GENAI_DISPONIBLE and api_key:
-        try:
-            client_ai = genai.Client(api_key=api_key)
-            limite_palabras = "48 palabras" if es_vip else "34 palabras"
-            nivel_vip = (
-                "El usuario envió un regalo VIP: dale una respuesta brillante, completa y con un dato extra."
-                if es_vip else
-                "Responde directo al grano, natural y con personalidad."
-            )
-            tipo_msg = "pregunta" if es_pregunta_chat else "comenta"
-            prompt = (
-                f"Hoy es {fecha_hoy}. Eres '{nombre_ia}', una asistente virtual de IA en un directo de TikTok Live. "
-                f"Personalidad: {personalidad}. "
-                f"El espectador '{usuario}' {tipo_msg}: '{pregunta}'. "
-                f"{nivel_vip} "
-                f"Responde en español natural en máximo {limite_palabras}, listo para leerse en voz alta, "
-                f"sin emojis, asteriscos ni viñetas."
-            )
-            for modelo in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"):
-                try:
-                    resp = client_ai.models.generate_content(model=modelo, contents=prompt)
-                    if resp and resp.text and len(resp.text.strip()) > 8:
-                        respuesta = resp.text.strip().replace("*", "").replace("#", "")
-                        uso_gemini = True
-                        st.session_state.ultimo_error_gemini = ""
-                        try:
-                            ws.update_cell(fila_sheet_idx, 9, respuesta[:450])
-                        except Exception:
-                            pass
-                        break
-                except Exception as err_mod:
-                    st.session_state.ultimo_error_gemini = str(err_mod)
-        except Exception as e:
-            st.session_state.ultimo_error_gemini = str(e)
+    if GENAI_DISPONIBLE and claves_api and ahora_ts >= st.session_state.pausa_gemini_hasta:
+        limite_palabras = "46 palabras" if es_vip else "32 palabras"
+        nivel_vip = (
+            "El usuario envió un regalo VIP: dale una respuesta brillante, completa y con un dato extra."
+            if es_vip else
+            "Responde directo al grano, natural y con personalidad."
+        )
+        tipo_msg = "pregunta" if es_pregunta_chat else "comenta"
+        prompt = (
+            f"Hoy es {fecha_hoy}. Eres '{nombre_ia}', una asistente virtual de IA en un directo de TikTok Live. "
+            f"Personalidad: {personalidad}. "
+            f"El espectador '{usuario}' {tipo_msg}: '{pregunta}'. "
+            f"{nivel_vip} "
+            f"Responde en español natural en máximo {limite_palabras}, listo para leerse en voz alta, "
+            f"sin emojis, asteriscos ni viñetas."
+        )
+
+        todas_429 = True
+        for api_key in claves_api:
+            try:
+                client_ai = genai.Client(api_key=api_key)
+                for modelo in ("gemini-2.5-flash-lite", "gemini-2.5-flash"):
+                    try:
+                        resp = client_ai.models.generate_content(model=modelo, contents=prompt)
+                        if resp and resp.text and len(resp.text.strip()) > 8:
+                            respuesta = resp.text.strip().replace("*", "").replace("#", "")
+                            uso_gemini = True
+                            todas_429 = False
+                            st.session_state.ultimo_error_gemini = ""
+                            try:
+                                ws.update_cell(fila_sheet_idx, 9, respuesta[:450])
+                            except Exception:
+                                pass
+                            break
+                    except Exception as err_mod:
+                        msg_err = str(err_mod)
+                        st.session_state.ultimo_error_gemini = msg_err
+                        if "429" not in msg_err and "RESOURCE_EXHAUSTED" not in msg_err:
+                            todas_429 = False
+                        else:
+                            # Si el modelo dio 429 en esta clave, saltar directo a la siguiente clave
+                            break
+                if uso_gemini:
+                    break
+            except Exception as e:
+                st.session_state.ultimo_error_gemini = str(e)
+                todas_429 = False
+
+        if not uso_gemini and todas_429:
+            st.session_state.pausa_gemini_hasta = time.time() + 60.0
     else:
         if not GENAI_DISPONIBLE:
             st.session_state.ultimo_error_gemini = "Falta 'google-genai' en requirements.txt"
-        elif not api_key:
+        elif not claves_api:
             st.session_state.ultimo_error_gemini = "Falta GEMINI_API_KEY válida en Secrets"
 
     if not respuesta:
-        respuesta = (
-            f"@{usuario}, ya recibí tu mensaje en cabina. Configura una GEMINI_API_KEY válida en Secrets "
-            f"para activar mis respuestas inteligentes en tiempo real."
-        )
+        respuesta = generar_respaldo_local(usuario, pregunta, es_vip, nombre_ia)
 
     intro_voz = f"{usuario} pregunta: {pregunta}." if es_pregunta_chat else f"{usuario} comenta: {pregunta}."
     texto_locucion = f"{intro_voz} {respuesta}"
@@ -224,8 +283,8 @@ def responder_pregunta_en_vivo(
         b64_voz = generar_audio_voz(item_id, texto_locucion, voz_codigo, ritmo, tono)
 
     resultado = (respuesta, b64_voz)
-    if uso_gemini:
-        st.session_state.cache_respuestas_live[clave_cache] = resultado
+    # Guardamos en caché tanto la respuesta de Gemini como el respaldo de ese turno para no repetir llamadas en el mismo ID
+    st.session_state.cache_respuestas_live[clave_cache] = resultado
     return resultado
 
 def avanzar_siguiente_pregunta(df: pd.DataFrame):
@@ -255,9 +314,17 @@ def avanzar_siguiente_pregunta(df: pd.DataFrame):
 with st.sidebar:
     st.header("🔮 Cabina HUD NOVA IA")
 
-    clave_detectada = bool(obtener_clave_gemini())
-    if GENAI_DISPONIBLE and clave_detectada and not st.session_state.ultimo_error_gemini:
-        st.success("✅ Gemini IA conectado")
+    claves_detectadas = obtener_claves_gemini()
+    seg_pausa_429 = int(max(0, st.session_state.pausa_gemini_hasta - time.time()))
+
+    if seg_pausa_429 > 0:
+        st.info(f"⏳ Pausa automática por cuota 429 ({seg_pausa_429}s). Respaldo local activo.")
+        if st.button("🔄 Reactivar Gemini Ahora", use_container_width=True):
+            st.session_state.pausa_gemini_hasta = 0.0
+            st.session_state.ultimo_error_gemini = ""
+            st.rerun()
+    elif GENAI_DISPONIBLE and claves_detectadas and not st.session_state.ultimo_error_gemini:
+        st.success(f"✅ Gemini IA conectado ({len(claves_detectadas)} clave{'s' if len(claves_detectadas) > 1 else ''})")
     else:
         st.warning(f"⚠️ Gemini IA: {st.session_state.ultimo_error_gemini or 'Revisar GEMINI_API_KEY en Secrets'}")
 

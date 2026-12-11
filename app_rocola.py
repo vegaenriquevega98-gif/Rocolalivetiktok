@@ -27,123 +27,7 @@ try:
 except ImportError:
     GENAI_DISPONIBLE = False
 
-# Layout centrado ideal para transmisión vertical 9:16 en TikTok Live
 st.set_page_config(page_title="Avatar IA Parlante - TikTok Live", page_icon="🤖", layout="centered")
-
-st.markdown("""
-<style>
-.stApp {
-    background-color: #060913;
-    color: #FFFFFF;
-}
-/* Contenedor principal centrado y ajustado al encuadre vertical del Live */
-.block-container {
-    max-width: 540px !important;
-    padding-top: 1.1rem !important;
-    padding-bottom: 1.5rem !important;
-    padding-left: 0.9rem !important;
-    padding-right: 0.9rem !important;
-    margin: 0 auto !important;
-}
-.cmd-banner {
-    background: linear-gradient(90deg, #0F172A, #164E63, #0F172A);
-    border: 1px solid #06B6D4;
-    padding: 10px 14px;
-    border-radius: 14px;
-    text-align: center;
-    font-size: 0.94rem;
-    margin: 0 auto 12px auto;
-}
-.ai-card {
-    background: radial-gradient(circle at top, #0F2942 0%, #0F172A 65%, #080C16 100%);
-    border: 2px solid #06B6D4;
-    border-radius: 20px;
-    padding: 18px 20px;
-    box-shadow: 0 0 32px rgba(6, 182, 212, 0.28);
-    text-align: center;
-    margin: 0 auto;
-}
-.ai-card-vip {
-    background: radial-gradient(circle at top, #422006 0%, #1E1B4B 60%, #080C16 100%);
-    border: 3px solid #F59E0B;
-    border-radius: 20px;
-    padding: 18px 20px;
-    box-shadow: 0 0 38px rgba(245, 158, 11, 0.45);
-    text-align: center;
-    margin: 0 auto;
-}
-.cat-badge {
-    background: #164E63;
-    color: #CFFAFE;
-    border: 1px solid #06B6D4;
-    padding: 4px 14px;
-    border-radius: 20px;
-    font-size: 0.8rem;
-    font-weight: 800;
-    letter-spacing: 0.8px;
-    display: inline-block;
-}
-.vip-badge {
-    background: linear-gradient(90deg, #FFD700, #F59E0B);
-    color: #000000;
-    font-weight: 900;
-    padding: 4px 14px;
-    border-radius: 20px;
-    font-size: 0.8rem;
-    margin-left: 6px;
-    display: inline-block;
-}
-.question-box {
-    background: rgba(30, 41, 59, 0.82);
-    border: 1px solid #334155;
-    border-top: 3px solid #38BDF8;
-    border-radius: 12px;
-    padding: 11px 14px;
-    margin-top: 12px;
-    font-size: 1.02rem;
-    color: #E2E8F0;
-    text-align: center;
-}
-.answer-box {
-    background: rgba(15, 23, 42, 0.95);
-    border: 1px solid #475569;
-    border-top: 3px solid #10B981;
-    border-radius: 14px;
-    padding: 14px 16px;
-    margin-top: 10px;
-    font-size: 1.12rem;
-    line-height: 1.52;
-    color: #F8FAFC;
-    text-align: center;
-}
-.queue-box-title {
-    text-align: center;
-    font-size: 1.05rem;
-    font-weight: 800;
-    color: #94A3B8;
-    margin-top: 14px;
-    margin-bottom: 8px;
-}
-.queue-item {
-    background-color: #0F172A;
-    border: 1px solid #1E293B;
-    border-left: 4px solid #06B6D4;
-    padding: 8px 12px;
-    border-radius: 10px;
-    margin-bottom: 6px;
-    text-align: center;
-}
-.queue-item-vip {
-    background-color: #271C08;
-    border: 1px solid #B45309;
-    border-left: 4px solid #F59E0B;
-    padding: 8px 12px;
-    border-radius: 10px;
-    margin-bottom: 6px;
-    text-align: center;
-}
-</style>
-""", unsafe_allow_html=True)
 
 ENCABEZADOS_9 = [
     "id", "timestamp", "usuario_id", "usuario_nombre",
@@ -630,6 +514,14 @@ with st.sidebar:
     else:
         st.warning(f"⚠️ Gemini IA: {st.session_state.ultimo_error_gemini or 'Configura GEMINI_API_KEY válida en Secrets'}")
 
+    margen_arriba_vh = st.slider(
+        "⬇️ Bajar posición en pantalla (%)",
+        min_value=0,
+        max_value=35,
+        value=14,
+        help="Empuja todo el bloque hacia el centro vertical de la pantalla del Live"
+    )
+
     url_avatar_custom = st.text_input(
         "URL Imagen Avatar IA (Opcional)",
         value="",
@@ -669,6 +561,124 @@ with st.sidebar:
         st.session_state.cache_respuestas_live = {}
         st.session_state.ts_lectura_ia = 0.0
         st.rerun()
+
+# Estilos globales aplicando el desplazamiento vertical hacia el centro
+st.markdown(f"""
+<style>
+.stApp {{
+    background-color: #060913;
+    color: #FFFFFF;
+}}
+header[data-testid="stHeader"] {{
+    background: transparent !important;
+}}
+.block-container {{
+    max-width: 520px !important;
+    padding-top: {margen_arriba_vh}vh !important;
+    padding-bottom: 1.5rem !important;
+    padding-left: 0.9rem !important;
+    padding-right: 0.9rem !important;
+    margin: 0 auto !important;
+}}
+.cmd-banner {{
+    background: linear-gradient(90deg, #0F172A, #164E63, #0F172A);
+    border: 1px solid #06B6D4;
+    padding: 9px 12px;
+    border-radius: 14px;
+    text-align: center;
+    font-size: 0.92rem;
+    margin: 0 auto 10px auto;
+}}
+.ai-card {{
+    background: radial-gradient(circle at top, #0F2942 0%, #0F172A 65%, #080C16 100%);
+    border: 2px solid #06B6D4;
+    border-radius: 20px;
+    padding: 16px 18px;
+    box-shadow: 0 0 32px rgba(6, 182, 212, 0.28);
+    text-align: center;
+    margin: 0 auto;
+}}
+.ai-card-vip {{
+    background: radial-gradient(circle at top, #422006 0%, #1E1B4B 60%, #080C16 100%);
+    border: 3px solid #F59E0B;
+    border-radius: 20px;
+    padding: 16px 18px;
+    box-shadow: 0 0 38px rgba(245, 158, 11, 0.45);
+    text-align: center;
+    margin: 0 auto;
+}}
+.cat-badge {{
+    background: #164E63;
+    color: #CFFAFE;
+    border: 1px solid #06B6D4;
+    padding: 4px 14px;
+    border-radius: 20px;
+    font-size: 0.78rem;
+    font-weight: 800;
+    letter-spacing: 0.8px;
+    display: inline-block;
+}}
+.vip-badge {{
+    background: linear-gradient(90deg, #FFD700, #F59E0B);
+    color: #000000;
+    font-weight: 900;
+    padding: 4px 14px;
+    border-radius: 20px;
+    font-size: 0.78rem;
+    margin-left: 6px;
+    display: inline-block;
+}}
+.question-box {{
+    background: rgba(30, 41, 59, 0.82);
+    border: 1px solid #334155;
+    border-top: 3px solid #38BDF8;
+    border-radius: 12px;
+    padding: 10px 13px;
+    margin-top: 10px;
+    font-size: 1rem;
+    color: #E2E8F0;
+    text-align: center;
+}}
+.answer-box {{
+    background: rgba(15, 23, 42, 0.95);
+    border: 1px solid #475569;
+    border-top: 3px solid #10B981;
+    border-radius: 14px;
+    padding: 13px 15px;
+    margin-top: 10px;
+    font-size: 1.1rem;
+    line-height: 1.5;
+    color: #F8FAFC;
+    text-align: center;
+}}
+.queue-box-title {{
+    text-align: center;
+    font-size: 1rem;
+    font-weight: 800;
+    color: #94A3B8;
+    margin-top: 12px;
+    margin-bottom: 6px;
+}}
+.queue-item {{
+    background-color: #0F172A;
+    border: 1px solid #1E293B;
+    border-left: 4px solid #06B6D4;
+    padding: 7px 10px;
+    border-radius: 10px;
+    margin-bottom: 6px;
+    text-align: center;
+}}
+.queue-item-vip {{
+    background-color: #271C08;
+    border: 1px solid #B45309;
+    border-left: 4px solid #F59E0B;
+    padding: 7px 10px;
+    border-radius: 10px;
+    margin-bottom: 6px;
+    text-align: center;
+}}
+</style>
+""", unsafe_allow_html=True)
 
 st.markdown("""
 <div class="cmd-banner">
@@ -713,7 +723,6 @@ if not df_base.empty and "estado" in df_base.columns:
             narrar_todas
         )
 
-# 1. Avatar IA perfectamente centrado en la parte superior
 if item_id_activo:
     es_preg = "?" in pregunta_activa or "¿" in pregunta_activa
     intro_js = f"{usuario_activo} pregunta: {pregunta_activa}." if es_preg else f"{usuario_activo} comenta: {pregunta_activa}."
@@ -728,7 +737,7 @@ if item_id_activo:
         texto_js,
         url_avatar_custom
     )
-    components.html(avatar_html, height=300)
+    components.html(avatar_html, height=295)
 else:
     avatar_reposo = construir_html_avatar_centrado(
         "reposo",
@@ -739,9 +748,8 @@ else:
         "",
         url_avatar_custom
     )
-    components.html(avatar_reposo, height=265)
+    components.html(avatar_reposo, height=260)
 
-# 2. Tarjeta de respuesta y cola centradas justo debajo del avatar
 @st.fragment(run_every=8)
 def render_ia_live_centrada():
     datos = obtener_datos_seguros(forzar=False)
@@ -798,21 +806,20 @@ def render_ia_live_centrada():
     else:
         st.info("⏳ Esperando preguntas o comentarios en el chat del Live...")
 
-    # Cola compacta centrada debajo
     st.markdown(f'<div class="queue-box-title">💬 Siguientes en Cola ({len(en_cola_df)})</div>', unsafe_allow_html=True)
     if en_cola_df.empty:
-        st.markdown('<div style="text-align:center; color:#64748B; font-size:0.88rem;">Cola vacía. ¡Escribe tu pregunta en el chat!</div>', unsafe_allow_html=True)
+        st.markdown('<div style="text-align:center; color:#64748B; font-size:0.86rem;">Cola vacía. ¡Escribe tu pregunta en el chat!</div>', unsafe_allow_html=True)
     else:
         en_cola_df["es_vip"] = en_cola_df["vip"].astype(str).str.upper() == "SI"
         en_cola_df = en_cola_df.sort_values(by=["es_vip", "timestamp"], ascending=[False, True])
-        for idx, (_, item) in enumerate(en_cola_df.head(4).iterrows(), start=1):
+        for idx, (_, item) in enumerate(en_cola_df.head(3).iterrows(), start=1):
             es_vip_item = item["es_vip"]
             clase_css = "queue-item-vip" if es_vip_item else "queue-item"
             etiqueta = "👑 #1 VIP • " if es_vip_item else f"#{idx} • "
             cola_html = (
                 f'<div class="{clase_css}">'
-                f'<div style="font-weight: bold; font-size: 0.92rem;">{etiqueta}@{item["usuario_nombre"]}</div>'
-                f'<div style="font-size: 0.84rem; color: #CBD5E1; margin-top: 2px;">"{item["pregunta"]}"</div>'
+                f'<div style="font-weight: bold; font-size: 0.9rem;">{etiqueta}@{item["usuario_nombre"]}</div>'
+                f'<div style="font-size: 0.82rem; color: #CBD5E1; margin-top: 2px;">"{item["pregunta"]}"</div>'
                 f'</div>'
             )
             st.markdown(cola_html, unsafe_allow_html=True)

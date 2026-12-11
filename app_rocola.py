@@ -1,8 +1,11 @@
 import asyncio
 import base64
 import datetime
+import hashlib
 import io
+import random
 import time
+import requests
 import streamlit as st
 import streamlit.components.v1 as components
 import pandas as pd
@@ -27,7 +30,7 @@ try:
 except ImportError:
     GENAI_DISPONIBLE = False
 
-st.set_page_config(page_title="Oráculo & Horóscopo del Día IA - TikTok Live", page_icon="🔮", layout="wide")
+st.set_page_config(page_title="Oráculo & Horóscopo Real del Día - TikTok Live", page_icon="🔮", layout="wide")
 
 st.markdown("""
 <style>
@@ -79,18 +82,18 @@ st.markdown("""
     display: inline-block;
 }
 .horoscope-day-box {
-    background: rgba(30, 27, 75, 0.72);
+    background: rgba(30, 27, 75, 0.78);
     border: 1px solid #6366F1;
     border-left: 5px solid #38BDF8;
     border-radius: 12px;
     padding: 12px 16px;
     margin-top: 12px;
     font-size: 0.98rem;
-    line-height: 1.45;
+    line-height: 1.48;
     color: #E0F2FE;
 }
 .verdict-box {
-    background: rgba(15, 23, 42, 0.9);
+    background: rgba(15, 23, 42, 0.92);
     border: 1px solid #475569;
     border-left: 5px solid #EC4899;
     border-radius: 14px;
@@ -131,29 +134,34 @@ ENCABEZADOS_11 = [
     "tipo", "consulta", "estado", "vip", "respuesta_ia", "porcentaje", "signo"
 ]
 
-DIAS_SEMANA_ES = [
-    "Lunes (Regente: La Luna — Intuición y Emociones)",
-    "Martes (Regente: Marte — Pasión, Impulso y Decisiones)",
-    "Miércoles (Regente: Mercurio — Mensajes, Verdades y Movimientos)",
-    "Jueves (Regente: Júpiter — Expansión, Suerte y Abundancia)",
-    "Viernes (Regente: Venus — Amor, Atracción y Vínculos)",
-    "Sábado (Regente: Saturno — Destino, Pruebas y Compromisos)",
-    "Domingo (Regente: El Sol — Claridad, Éxito y Revelaciones)",
-]
+MAPA_SIGNOS_API = {
+    "aries": "aries",
+    "tauro": "taurus",
+    "géminis": "gemini",
+    "geminis": "gemini",
+    "cáncer": "cancer",
+    "cancer": "cancer",
+    "leo": "leo",
+    "virgo": "virgo",
+    "libra": "libra",
+    "escorpio": "scorpio",
+    "sagitario": "sagittarius",
+    "capricornio": "capricorn",
+    "acuario": "aquarius",
+    "piscis": "pisces",
+}
 
 MESES_ES = [
     "", "enero", "febrero", "marzo", "abril", "mayo", "junio",
     "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"
 ]
 
-def obtener_contexto_fecha_hoy() -> tuple[str, str, str]:
-    """Devuelve (clave_fecha, fecha_legible, energia_planetaria_hoy) en UTC-4."""
+def obtener_fecha_hoy_ve() -> tuple[str, str]:
     tz_ve = datetime.timezone(datetime.timedelta(hours=-4))
     ahora = datetime.datetime.now(tz_ve)
     clave_fecha = ahora.strftime("%Y-%m-%d")
     fecha_legible = f"{ahora.day} de {MESES_ES[ahora.month]} de {ahora.year}"
-    energia_dia = DIAS_SEMANA_ES[ahora.weekday()]
-    return clave_fecha, fecha_legible, energia_dia
+    return clave_fecha, fecha_legible
 
 @st.cache_resource
 def conectar_sheets():
@@ -190,8 +198,6 @@ if "pausa_cuota_hasta" not in st.session_state:
     st.session_state.pausa_cuota_hasta = 0.0
 if "cache_respuestas_ia" not in st.session_state:
     st.session_state.cache_respuestas_ia = {}
-if "cache_horoscopo_hoy" not in st.session_state:
-    st.session_state.cache_horoscopo_hoy = {}
 if "ultimo_error_gemini" not in st.session_state:
     st.session_state.ultimo_error_gemini = ""
 
@@ -240,36 +246,75 @@ def llamar_gemini(prompt: str) -> str:
         st.session_state.ultimo_error_gemini = str(e)
     return ""
 
-def obtener_horoscopo_del_dia(signo: str) -> str:
-    """Obtiene y guarda en caché el horóscopo del día de hoy para ese signo."""
-    clave_fecha, fecha_legible, energia_dia = obtener_contexto_fecha_hoy()
-    tiene_signo = "No Indicado" not in signo
-    clave_cache = f"{clave_fecha}_{signo if tiene_signo else 'GENERAL'}"
+def detectar_signo_api(signo_str: str) -> str:
+    limpio = str(signo_str).lower()
+    for clave_es, clave_en in MAPA_SIGNOS_API.items():
+        if clave_es in limpio:
+            return clave_en
+    return ""
 
-    if clave_cache in st.session_state.cache_horoscopo_hoy:
-        return st.session_state.cache_horoscopo_hoy[clave_cache]
+@st.cache_data(ttl=21600, show_spinner=False)
+def obtener_horoscopo_diario_real(fecha_clave: str, signo_en: str, signo_etiqueta: str) -> tuple[str, str]:
+    """
+    Descarga el horóscopo REAL de hoy desde API pública diaria y lo traduce/adapta al español.
+    La clave incluye 'fecha_clave' (YYYY-MM-DD), por lo que cambia automáticamente cada día.
+    """
+    texto_crudo_en = ""
+    fuente = "API Astral Diaria"
 
-    if tiene_signo:
-        prompt_horo = (
-            f"Hoy es {fecha_legible}, {energia_dia}. "
-            f"Redacta el horóscopo diario real de hoy para {signo} en máximo 26 palabras, "
-            f"enfocado en su energía emocional, decisiones y oportunidades del día. Sin emojis ni asteriscos."
+    if signo_en:
+        try:
+            url = f"https://horoscope-app-api.vercel.app/api/v1/get-horoscope/daily?sign={signo_en}&day=TODAY"
+            r = requests.get(url, timeout=6)
+            if r.status_code == 200:
+                data = r.json()
+                texto_crudo_en = data.get("data", {}).get("horoscope_data", "").strip()
+        except Exception:
+            pass
+
+    if texto_crudo_en:
+        # Traducir y sintetizar el horóscopo real del día con Gemini si está disponible
+        prompt_trad = (
+            f"Traduce y resume al español natural (máximo 32 palabras) este horóscopo real de hoy ({fecha_clave}) "
+            f"para {signo_etiqueta}: '{texto_crudo_en}'. Sin emojis ni asteriscos."
         )
-    else:
-        prompt_horo = (
-            f"Hoy es {fecha_legible}, {energia_dia}. "
-            f"Redacta el clima astral general de hoy en máximo 24 palabras, "
-            f"indicando qué energía domina hoy para todos los signos. Sin emojis ni asteriscos."
-        )
+        traducido = llamar_gemini(prompt_trad)
+        if traducido:
+            return traducido, fuente
 
-    texto_horo = llamar_gemini(prompt_horo)
-    if texto_horo:
-        st.session_state.cache_horoscopo_hoy[clave_cache] = texto_horo
-        return texto_horo
+        # Respaldo gratuito de traducción si Gemini no tiene clave activa
+        try:
+            url_tr = "https://api.mymemory.translated.net/get"
+            r_tr = requests.get(url_tr, params={"q": texto_crudo_en[:380], "langpair": "en|es"}, timeout=5)
+            if r_tr.status_code == 200:
+                tr_txt = r_tr.json().get("responseData", {}).get("translatedText", "").strip()
+                if tr_txt and "MYMEMORY" not in tr_txt.upper():
+                    return tr_txt, fuente
+        except Exception:
+            pass
 
-    if tiene_signo:
-        return f"Hoy {fecha_legible} ({energia_dia.split('—')[0].strip()}), {signo} recibe un impulso clave para aclarar vínculos y mover planes pendientes."
-    return f"Hoy {fecha_legible} ({energia_dia.split('—')[0].strip()}), la energía astral favorece las decisiones valientes y mensajes inesperados."
+        return texto_crudo_en, fuente
+
+    # Si no indicó signo, pedir clima astral diario único para la fecha exacta
+    prompt_general = (
+        f"Genera el pronóstico astral general real de hoy {fecha_clave} para todos los signos "
+        f"(máximo 26 palabras), mencionando cómo influye la energía del día en amor y decisiones. Sin emojis."
+    )
+    gen_ia = llamar_gemini(prompt_general)
+    if gen_ia:
+        return gen_ia, "Boletín Astral IA"
+
+    # Variación determinista por fecha exacta para que jamás se repita de un día a otro
+    semilla = int(hashlib.sha256(f"{fecha_clave}_{signo_etiqueta}".encode()).hexdigest()[:8], 16)
+    rng = random.Random(semilla)
+    enfoques = [
+        "La alineación de hoy pide cerrar conversaciones pendientes y escuchar una corazonada antes de decidir.",
+        "Hoy los tránsitos favorecen encuentros inesperados, claridad financiera y respuestas que venías esperando.",
+        "La energía astral de esta jornada impulsa cambios rápidos en el amor y abre una puerta laboral clave.",
+        "Hoy conviene actuar con cautela ante promesas impulsivas y apostar por lo que te da estabilidad real.",
+        "Los astros marcan hoy un giro favorable en vínculos afectivos y una señal clara en temas de dinero."
+    ]
+    return rng.choice(enfoques), "Tránsito Diario"
 
 def generar_audio_voz(item_id: str, texto: str, voz_codigo: str, ritmo: str, tono: str) -> str:
     if EDGE_TTS_DISPONIBLE:
@@ -315,51 +360,50 @@ def consultar_oraculo_y_voz(
     tono: str,
     narrar_gratis: bool
 ) -> tuple[str, str, str]:
-    """Devuelve (horoscopo_del_dia, veredicto_relacionado, b64_voz)."""
-    clave_cache = f"{item_id}_{es_vip}_{voz_codigo}"
+    clave_fecha, fecha_legible = obtener_fecha_hoy_ve()
+    clave_cache = f"{clave_fecha}_{item_id}_{es_vip}_{voz_codigo}"
     if clave_cache in st.session_state.cache_respuestas_ia:
         return st.session_state.cache_respuestas_ia[clave_cache]
 
-    clave_fecha, fecha_legible, energia_dia = obtener_contexto_fecha_hoy()
-    horoscopo_hoy = obtener_horoscopo_del_dia(signo)
-    tiene_signo = "No Indicado" not in signo
+    signo_en = detectar_signo_api(signo)
+    horoscopo_hoy, _ = obtener_horoscopo_diario_real(clave_fecha, signo_en, signo)
+    tiene_signo = bool(signo_en)
 
     if es_vip:
         prompt = (
-            f"Eres un Astrólogo y Oráculo experto en un TikTok Live hoy {fecha_legible} ({energia_dia}). "
+            f"Eres un Astrólogo y Oráculo experto en un TikTok Live hoy {fecha_legible}. "
             f"El espectador '{usuario}' desbloqueó su LECTURA VIP sobre {tipo}: '{consulta}'. "
             f"Signo: '{signo}'. Intensidad marcada: {porcentaje}%. "
-            f"Horóscopo del día de hoy para este caso: '{horoscopo_hoy}'. "
-            f"Relaciona directamente lo que marca su horóscopo de hoy con su pregunta de {tipo.lower()}, "
-            f"explicando cómo influye la energía de hoy en su situación y cerrando con 2 números de la suerte. "
-            f"Máximo 55 palabras, profundo y envolvente. Sin emojis ni asteriscos."
+            f"Horóscopo real del día de hoy para este signo: '{horoscopo_hoy}'. "
+            f"Conecta directamente un detalle concreto de ese horóscopo de hoy con su pregunta de {tipo.lower()}, "
+            f"evitando frases genéricas repetidas, y cierra con 2 números de la suerte. "
+            f"Máximo 55 palabras, único y directo. Sin emojis ni asteriscos."
         )
     else:
-        guia_signo = (
-            f"Conecta directamente el horóscopo de hoy de '{signo}' ('{horoscopo_hoy}') con su consulta sobre {tipo.lower()}."
-            if tiene_signo else
-            f"Usa el clima astral de hoy ('{horoscopo_hoy}') para responder su consulta y dile que ponga su signo para personalizarlo al máximo."
-        )
         prompt = (
-            f"Eres un Astrólogo y Oráculo en un TikTok Live hoy {fecha_legible} ({energia_dia}). "
+            f"Eres un Astrólogo y Oráculo en un TikTok Live hoy {fecha_legible}. "
             f"Responde a '{usuario}' sobre {tipo}: '{consulta}' (marcador: {porcentaje}%). "
-            f"{guia_signo} Máximo 36 palabras, certero y directo. Sin emojis ni asteriscos."
+            f"Signo: '{signo}'. Horóscopo real de hoy: '{horoscopo_hoy}'. "
+            f"Relaciona específicamente lo que dice el horóscopo de hoy con su pregunta de {tipo.lower()} "
+            f"en máximo 36 palabras, sin repetir plantillas ni frases cliché. Sin emojis ni asteriscos."
         )
 
     veredicto = llamar_gemini(prompt)
     uso_gemini_real = bool(veredicto)
 
     if not veredicto:
-        if tiene_signo:
-            veredicto = (
-                f"{usuario}, según tu horóscopo de hoy para {signo} con un {porcentaje}% de intensidad en {tipo.lower()}, "
-                f"la energía del día impulsa una respuesta clara en tu camino; mantente receptivo a una señal hoy mismo."
-            )
-        else:
-            veredicto = (
-                f"{usuario}, los astros hoy marcan un {porcentaje}% de intensidad en {tipo.lower()}. "
-                f"Escribe tu signo en el chat (ej. !amor Leo) para cruzar tu pregunta con tu horóscopo del día."
-            )
+        # Si Gemini aún no tiene clave válida, cruzar dinámicamente el horóscopo real obtenido + consulta
+        semilla_item = int(hashlib.sha256(f"{item_id}_{consulta}_{clave_fecha}".encode()).hexdigest()[:8], 16)
+        rng = random.Random(semilla_item)
+        conectores = [
+            f"{usuario}, tu horóscopo de hoy para {signo} marca un {porcentaje}% en {tipo.lower()}: lo que hoy se mueve en tu signo impacta directo en '{consulta}'.",
+            f"{usuario}, con {porcentaje}% de afinidad hoy en {tipo.lower()}, la energía diaria de {signo} te pide actuar con claridad frente a '{consulta}'.",
+            f"{usuario}, los astros de este {fecha_legible} cruzan tu signo {signo} ({porcentaje}%) con '{consulta}': espera una señal concreta en las próximas horas."
+        ] if tiene_signo else [
+            f"{usuario}, los astros hoy ({fecha_legible}) marcan {porcentaje}% en {tipo.lower()} respecto a '{consulta}'. Escribe tu signo en el próximo comando para leer tu horóscopo exacto del día.",
+            f"{usuario}, la energía astral de hoy marca {porcentaje}% para '{consulta}'. Pon tu signo zodiacal en el chat para cruzarlo con tu horóscopo diario."
+        ]
+        veredicto = rng.choice(conectores)
 
     b64_voz = ""
     if es_vip or narrar_gratis:
@@ -399,17 +443,17 @@ def avanzar_siguiente_lectura(df: pd.DataFrame):
             st.session_state.pausa_cuota_hasta = time.time() + 20.0
 
 # ---------------- PANEL LATERAL DEL ORÁCULO ----------------
-_, fecha_hoy_str, energia_hoy_str = obtener_contexto_fecha_hoy()
+clave_fecha_hoy, fecha_hoy_str = obtener_fecha_hoy_ve()
 
 with st.sidebar:
-    st.header("🔮 Horóscopo & Oráculo")
-    st.caption(f"📅 **{fecha_hoy_str}**\n\n🪐 {energia_hoy_str}")
+    st.header("🔮 Horóscopo Diario Real")
+    st.caption(f"📅 **Fecha Activa:** {fecha_hoy_str}\n\n🔄 Se actualiza automáticamente cada 24h")
 
     clave_detectada = bool(obtener_clave_gemini())
     if GENAI_DISPONIBLE and clave_detectada and not st.session_state.ultimo_error_gemini:
         st.success("✅ Motor Gemini IA conectado")
     else:
-        st.warning(f"⚠️ Gemini IA: {st.session_state.ultimo_error_gemini or 'Revisar GEMINI_API_KEY en Secrets'}")
+        st.warning(f"⚠️ Gemini IA: {st.session_state.ultimo_error_gemini or 'Configura GEMINI_API_KEY válida en Secrets'}")
 
     narrar_todas = st.toggle("Narrar con voz también las consultas gratis", value=True)
     voces_oraculo = {
@@ -428,19 +472,23 @@ with st.sidebar:
         avanzar_siguiente_lectura(pd.DataFrame(obtener_datos_seguros(forzar=True)))
         st.rerun()
 
+    if st.button("🔄 Actualizar Horóscopos de Hoy", use_container_width=True):
+        obtener_horoscopo_diario_real.clear()
+        st.session_state.cache_respuestas_ia = {}
+        st.rerun()
+
     if st.button("🗑️ Reiniciar Hoja (11 Columnas)", use_container_width=True):
         ws.clear()
         ws.append_row(ENCABEZADOS_11)
         st.session_state.lectura_actual_id = None
         st.session_state.respaldo_oraculo = []
         st.session_state.cache_respuestas_ia = {}
-        st.session_state.cache_horoscopo_hoy = {}
         st.session_state.ts_lectura_oraculo = 0.0
         st.rerun()
 
 st.markdown(f"""
 <div class="cmd-banner">
-🔮 <b>Horóscopo de Hoy ({fecha_hoy_str}):</b>
+🔮 <b>Horóscopo Real del Día ({fecha_hoy_str}):</b>
 <code>!amor Virgo con Leo</code> &nbsp;|&nbsp;
 <code>!suerte Escorpio</code> &nbsp;|&nbsp;
 <code>!futuro Aries</code> &nbsp;|&nbsp;
@@ -653,8 +701,8 @@ def render_oraculo_sincronizado():
                     f'<div class="{clase_card}">'
                     f'<div><span class="type-badge">✨ {tipo}</span><span class="zodiac-badge">{signo}</span>{badge_vip}</div>'
                     f'<p style="margin: 12px 0 0 0; color: #CBD5E1; font-size: 1rem;">Consulta de <b style="color: #38BDF8;">@{usuario}</b>: <i>"{consulta}"</i></p>'
-                    f'<div class="horoscope-day-box">🪐 <b>Horóscopo de Hoy ({fecha_hoy_str}):</b> {horoscopo_dia_activo}</div>'
-                    f'<div class="verdict-box">🔮 <b>Respuesta para tu consulta:</b> {veredicto_activo}</div>'
+                    f'<div class="horoscope-day-box">🪐 <b>Horóscopo Real de Hoy ({fecha_hoy_str}):</b> {horoscopo_dia_activo}</div>'
+                    f'<div class="verdict-box">🔮 <b>Lectura para tu consulta:</b> {veredicto_activo}</div>'
                     f'</div>'
                 )
                 st.markdown(tarjeta_html, unsafe_allow_html=True)

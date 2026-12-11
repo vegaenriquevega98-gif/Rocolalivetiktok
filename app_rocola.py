@@ -109,6 +109,11 @@ def obtener_clave_gemini() -> str:
     for clave in ("GEMINI_API_KEY", "gemini_api_key", "GOOGLE_API_KEY", "api_key"):
         if clave in st.secrets and str(st.secrets[clave]).strip():
             return str(st.secrets[clave]).strip()
+    if "gcp_service_account" in st.secrets:
+        sub = st.secrets["gcp_service_account"]
+        for clave in ("GEMINI_API_KEY", "gemini_api_key", "GOOGLE_API_KEY"):
+            if clave in sub and str(sub[clave]).strip():
+                return str(sub[clave]).strip()
     return ""
 
 def generar_audio_voz(item_id: str, texto: str, voz_codigo: str, ritmo: str, tono: str) -> str:
@@ -183,7 +188,7 @@ def responder_pregunta_en_vivo(
                 f"Responde en español natural en máximo {limite_palabras}, listo para leerse en voz alta, "
                 f"sin emojis, asteriscos ni viñetas."
             )
-            for modelo in ("gemini-2.5-flash", "gemini-2.0-flash"):
+            for modelo in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"):
                 try:
                     resp = client_ai.models.generate_content(model=modelo, contents=prompt)
                     if resp and resp.text and len(resp.text.strip()) > 8:
@@ -311,7 +316,6 @@ with st.sidebar:
         st.session_state.ts_lectura_ia = 0.0
         st.rerun()
 
-# Ocultar cabecera estándar de Streamlit y centrar verticalmente
 st.markdown(f"""
 <style>
 .stApp {{
@@ -353,13 +357,11 @@ def construir_hud_completo(
     tz_ve = datetime.timezone(datetime.timedelta(hours=-4))
     hora_actual = datetime.datetime.now(tz_ve).strftime("%H:%M")
 
-    # Paleta propia Púrpura Neón / Magenta / Cian Eléctrico (o Dorado si es VIP)
     c_prim = "#F59E0B" if es_vip else "#D946EF"
     c_sec = "#FB7185" if es_vip else "#38BDF8"
     c_glow = "rgba(245, 158, 11, 0.38)" if es_vip else "rgba(217, 70, 239, 0.34)"
     estado_der = "👑 MODO VIP" if es_vip else ("RESPONDIENDO" if item_id != "reposo" else "EN ESPERA")
 
-    # Top 2 regalos
     if top_regalos:
         top_html = ""
         for u_reg, cant in top_regalos[:2]:
@@ -378,7 +380,6 @@ def construir_hud_completo(
 
     pct_meta = min(100, int((total_regalos / max(1, meta_regalos_val)) * 100))
 
-    # Cola horizontal "EN FILA"
     if en_cola_lista:
         pills_html = ""
         for idx, item in enumerate(en_cola_lista[:3], start=1):
@@ -392,7 +393,6 @@ def construir_hud_completo(
     else:
         pills_html = '<span class="queue-pill"><span class="q-num">•</span> Escribe tu pregunta en el chat</span>'
 
-    # Avatar femenino estilo anime holográfico propio (o imagen personalizada)
     if url_custom.strip():
         avatar_visual = f'<img src="{html.escape(url_custom.strip())}" class="custom-avatar-pic" />'
     else:
@@ -422,24 +422,19 @@ def construir_hud_completo(
 
             <circle cx="110" cy="115" r="95" fill="url(#holoBg)"/>
 
-            <!-- Cabello trasero holográfico -->
             <path d="M52,95 C42,145 48,185 66,205 C80,185 82,155 82,135 L138,135 C138,155 140,185 154,205 C172,185 178,145 168,95 C165,50 142,26 110,26 C78,26 55,50 52,95 Z" fill="url(#hairGrad)" opacity="0.92"/>
 
-            <!-- Traje / Cuello cibernético -->
             <path d="M68,218 C72,185 88,175 110,175 C132,175 148,185 152,218 Z" fill="url(#suitGrad)" stroke="{c_sec}" stroke-width="2"/>
             <path d="M92,177 L110,196 L128,177" fill="none" stroke="{c_prim}" stroke-width="2.5"/>
             <rect x="98" y="155" width="24" height="24" rx="8" fill="url(#skinHolo)"/>
 
-            <!-- Rostro -->
             <path d="M74,84 C74,56 90,44 110,44 C130,44 146,56 146,84 C146,118 131,148 110,154 C89,148 74,118 74,84 Z" fill="url(#skinHolo)" stroke="{c_prim}" stroke-width="1.5"/>
 
-            <!-- Auriculares HUD laterales -->
             <rect x="64" y="84" width="10" height="30" rx="5" fill="#0F172A" stroke="{c_sec}" stroke-width="2"/>
             <rect x="146" y="84" width="10" height="30" rx="5" fill="#0F172A" stroke="{c_sec}" stroke-width="2"/>
             <circle cx="69" cy="99" r="3" fill="{c_prim}"/>
             <circle cx="151" cy="99" r="3" fill="{c_prim}"/>
 
-            <!-- Ojos estilo anime luminosos con parpadeo -->
             <g class="holo-eyes">
                 <ellipse cx="93" cy="96" rx="8.5" ry="6.5" fill="#1E1B4B"/>
                 <ellipse cx="127" cy="96" rx="8.5" ry="6.5" fill="#1E1B4B"/>
@@ -451,13 +446,10 @@ def construir_hud_completo(
                 <path d="M118,86 Q127,81 137,86" fill="none" stroke="#4C1D95" stroke-width="2.2" stroke-linecap="round"/>
             </g>
 
-            <!-- Boca animada cuando habla -->
             <ellipse cx="110" cy="128" rx="7" ry="2.2" fill="#BE185D" class="holo-mouth"/>
 
-            <!-- Flequillo frontal -->
             <path d="M68,86 C70,48 92,34 110,34 C128,34 150,48 152,86 C144,68 134,58 124,78 C118,62 112,56 106,76 C98,58 86,64 68,86 Z" fill="url(#hairGrad)"/>
 
-            <!-- Líneas de escaneo holográfico -->
             <line x1="55" y1="75" x2="165" y2="75" stroke="{c_sec}" stroke-width="0.7" opacity="0.28"/>
             <line x1="55" y1="110" x2="165" y2="110" stroke="{c_sec}" stroke-width="0.7" opacity="0.28"/>
             <line x1="60" y1="145" x2="160" y2="145" stroke="{c_sec}" stroke-width="0.7" opacity="0.28"/>
@@ -520,7 +512,6 @@ body {{
     flex-direction: column;
     gap: 8px;
 }}
-/* 1. Cabecera Superior HUD */
 .top-card {{
     background: rgba(14, 10, 28, 0.88);
     border: 1px solid rgba(217, 70, 239, 0.42);
@@ -582,8 +573,6 @@ body {{
     margin-top: 4px;
     font-weight: 600;
 }}
-
-/* 2. Píldora Central de Identidad */
 .center-tag-wrap {{
     display: flex;
     justify-content: center;
@@ -602,8 +591,6 @@ body {{
     border-radius: 20px;
     box-shadow: 0 0 14px {c_glow};
 }}
-
-/* 3. Escenario Central con Anillos HUD + Paneles Laterales */
 .stage-arena {{
     position: relative;
     height: 245px;
@@ -670,8 +657,6 @@ body {{
     0% {{ transform: scaleY(0.7) scaleX(1.05); }}
     100% {{ transform: scaleY(2.8) scaleX(0.88); }}
 }}
-
-/* Paneles Flotantes Izquierdo y Derecho */
 .side-panel {{
     position: absolute;
     top: 14px;
@@ -737,8 +722,6 @@ body {{
     background: linear-gradient(90deg, {c_prim}, {c_sec});
     border-radius: 6px;
 }}
-
-/* Textos verticales en los bordes */
 .vert-txt {{
     position: absolute;
     bottom: 12px;
@@ -751,8 +734,6 @@ body {{
 }}
 .vert-left {{ left: 4px; transform: rotate(180deg); }}
 .vert-right {{ right: 4px; }}
-
-/* 4. Barra Horizontal EN FILA */
 .queue-strip {{
     display: flex;
     align-items: center;
@@ -796,8 +777,6 @@ body {{
     color: {c_sec};
     font-weight: 900;
 }}
-
-/* 5. Tarjeta Inferior de Respuesta + Ecualizador */
 .dialog-card {{
     background: rgba(12, 10, 26, 0.92);
     border: 1.5px solid {c_prim};
@@ -878,7 +857,6 @@ body {{
 </head>
 <body>
 <div class="hud-wrapper" id="hudRoot">
-    <!-- Cabecera HUD -->
     <div class="top-card">
         <div class="top-pills">
             <span class="pill-live"><span class="dot-pink"></span> SOY UNA IA • EN VIVO</span>
@@ -888,23 +866,19 @@ body {{
         <div class="sub-brand">🔮 {marca_safe} &nbsp;•&nbsp; {hora_actual}</div>
     </div>
 
-    <!-- Píldora Identidad -->
     <div class="center-tag-wrap">
         <div class="center-tag">● {nombre_ia_safe} &nbsp;•&nbsp; ASISTENTE IA</div>
     </div>
 
-    <!-- Arena Holográfica Central -->
     <div class="stage-arena">
         <div class="hud-ring-outer"></div>
         <div class="hud-ring-inner"></div>
 
-        <!-- Panel Izquierdo: TOP REGALOS -->
         <div class="side-panel left-panel">
             <div class="panel-hdr">TOP REGALOS</div>
             {top_html}
         </div>
 
-        <!-- Panel Derecho: META DE REGALOS -->
         <div class="side-panel right-panel">
             <div class="panel-hdr">META DE REGALOS</div>
             <div class="goal-val">{total_regalos} / {meta_regalos_val}</div>
@@ -919,13 +893,11 @@ body {{
         </div>
     </div>
 
-    <!-- Barra Horizontal EN FILA -->
     <div class="queue-strip">
         <span class="queue-label">EN FILA</span>
         {pills_html}
     </div>
 
-    <!-- Caja Inferior de Respuesta -->
     <div class="dialog-card">
         {dialog_content}
     </div>
@@ -989,7 +961,6 @@ def render_cabina_hud():
     datos, regalos = obtener_datos_seguros(forzar=False)
     df = pd.DataFrame(datos)
 
-    # Calcular Top Regalos y Total para Meta
     top_regalos = []
     total_regalos = 0
     if regalos:

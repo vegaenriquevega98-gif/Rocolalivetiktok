@@ -94,7 +94,7 @@ def obtener_datos_seguros(forzar: bool = False) -> tuple[list[dict], list[dict]]
     ahora = time.time()
     if ahora < st.session_state.pausa_cuota_hasta:
         return st.session_state.respaldo_ia, st.session_state.respaldo_gifts
-    if not forzar and (ahora - st.session_state.ts_lectura_ia) < 8.0:
+    if not forzar and (ahora - st.session_state.ts_lectura_ia) < 6.0:
         return st.session_state.respaldo_ia, st.session_state.respaldo_gifts
     try:
         datos = ws.get_all_records()
@@ -116,15 +116,15 @@ def obtener_claves_gemini() -> list[str]:
     )
     for clave in nombres:
         if clave in st.secrets:
-            val = str(st.secrets[clave]).strip()
-            if val and val not in claves:
+            val = str(st.secrets[clave]).strip().strip('"').strip("'")
+            if val.startswith("AIza") and len(val) >= 35 and val not in claves:
                 claves.append(val)
     if "gcp_service_account" in st.secrets:
         sub = st.secrets["gcp_service_account"]
         for clave in ("GEMINI_API_KEY", "GEMINI_API_KEY_2", "gemini_api_key"):
             if clave in sub:
-                val = str(sub[clave]).strip()
-                if val and val not in claves:
+                val = str(sub[clave]).strip().strip('"').strip("'")
+                if val.startswith("AIza") and len(val) >= 35 and val not in claves:
                     claves.append(val)
     return claves
 
@@ -133,22 +133,17 @@ def generar_respaldo_local(usuario: str, pregunta: str, es_vip: bool, nombre_ia:
     if any(p in txt for p in ("hola", "saludo", "salúdame", "saludame", "buenas", "hey")):
         opciones = [
             f"Un saludo enorme para ti, @{usuario}. Bienvenido a la cabina de {nombre_ia}, qué bueno tenerte activo en el directo.",
-            f"¡Hola @{usuario}! Ya estás conectado en vivo con {nombre_ia}. Deja tu pregunta en el chat y la analizamos al instante."
+            f"Hola @{usuario}, ya estás conectado en vivo con {nombre_ia}. Deja tu pregunta en el chat y la analizamos al instante."
         ]
     elif any(p in txt for p in ("quien eres", "qué eres", "que eres", "cómo funcionas", "como funcionas", "ia")):
         opciones = [
             f"Soy {nombre_ia}, tu asistente de inteligencia artificial en tiempo real. Leo el chat del directo y respondo tus preguntas con voz sintetizada.",
             f"@{usuario}, soy {nombre_ia}, una IA conectada en vivo a esta transmisión. Escribe cualquier duda o tema y te respondo al momento."
         ]
-    elif any(p in txt for p in ("consejo", "suerte", "futuro", "amor", "dinero", "exito", "éxito")):
-        opciones = [
-            f"@{usuario}, la clave hoy es la constancia: enfócate en una meta clara, elimina distracciones y da el primer paso sin esperar el momento perfecto.",
-            f"Mi lectura para ti, @{usuario}: vienen buenas oportunidades si mantienes disciplina y te rodeas de personas que sumen a tus proyectos."
-        ]
     elif "?" in pregunta or "¿" in pregunta:
         opciones = [
-            f"Buena pregunta, @{usuario}. En este momento tengo alta demanda en cabina, pero vuelve a enviarla en unos segundos y te doy el análisis completo.",
-            f"@{usuario}, tu pregunta sobre '{pregunta[:45]}' está buenísima. Quédate en el Live porque seguimos respondiendo todo en tiempo real."
+            f"Excelente pregunta, @{usuario}. En este momento hay mucha actividad en cabina, vuelve a enviarla en unos segundos para darte el análisis completo.",
+            f"@{usuario}, tu consulta sobre '{pregunta[:45]}' está buenísima. Quédate en el Live porque seguimos respondiendo en tiempo real."
         ]
     else:
         opciones = [
@@ -197,6 +192,7 @@ def responder_pregunta_en_vivo(
     fila_sheet_idx: int,
     usuario: str,
     pregunta: str,
+    respuesta_guardada: str,
     es_vip: bool,
     nombre_ia: str,
     personalidad: str,
@@ -209,8 +205,18 @@ def responder_pregunta_en_vivo(
     if clave_cache in st.session_state.cache_respuestas_live:
         return st.session_state.cache_respuestas_live[clave_cache]
 
-    fecha_hoy = datetime.datetime.now().strftime("%Y-%m-%d")
     es_pregunta_chat = "?" in pregunta or "¿" in pregunta
+    intro_voz = f"{usuario} pregunta: {pregunta}." if es_pregunta_chat else f"{usuario} comenta: {pregunta}."
+
+    # Si ya existe una respuesta guardada en Google Sheets para este ID, reutilizarla sin gastar cuota
+    if respuesta_guardada and len(respuesta_guardada.strip()) > 8:
+        resp_limpia = respuesta_guardada.strip()
+        b64_voz = generar_audio_voz(item_id, f"{intro_voz} {resp_limpia}", voz_codigo, ritmo, tono) if (es_vip or narrar_gratis) else ""
+        resultado = (resp_limpia, b64_voz)
+        st.session_state.cache_respuestas_live[clave_cache] = resultado
+        return resultado
+
+    fecha_hoy = datetime.datetime.now().strftime("%Y-%m-%d")
     respuesta = ""
     uso_gemini = False
     claves_api = obtener_claves_gemini()
@@ -233,7 +239,7 @@ def responder_pregunta_en_vivo(
             f"sin emojis, asteriscos ni viñetas."
         )
 
-        todas_429 = True
+        hubo_429 = False
         for api_key in claves_api:
             try:
                 client_ai = genai.Client(api_key=api_key)
@@ -243,7 +249,6 @@ def responder_pregunta_en_vivo(
                         if resp and resp.text and len(resp.text.strip()) > 8:
                             respuesta = resp.text.strip().replace("*", "").replace("#", "")
                             uso_gemini = True
-                            todas_429 = False
                             st.session_state.ultimo_error_gemini = ""
                             try:
                                 ws.update_cell(fila_sheet_idx, 9, respuesta[:450])
@@ -253,19 +258,19 @@ def responder_pregunta_en_vivo(
                     except Exception as err_mod:
                         msg_err = str(err_mod)
                         st.session_state.ultimo_error_gemini = msg_err
-                        if "429" not in msg_err and "RESOURCE_EXHAUSTED" not in msg_err:
-                            todas_429 = False
-                        else:
-                            # Si el modelo dio 429 en esta clave, saltar directo a la siguiente clave
+                        if "429" in msg_err or "RESOURCE_EXHAUSTED" in msg_err:
+                            hubo_429 = True
+                            break
+                        if "API_KEY_INVALID" in msg_err or "400" in msg_err:
+                            # Esta clave específica es inválida; probar la siguiente clave
                             break
                 if uso_gemini:
                     break
             except Exception as e:
                 st.session_state.ultimo_error_gemini = str(e)
-                todas_429 = False
 
-        if not uso_gemini and todas_429:
-            st.session_state.pausa_gemini_hasta = time.time() + 60.0
+        if not uso_gemini and hubo_429:
+            st.session_state.pausa_gemini_hasta = time.time() + 45.0
     else:
         if not GENAI_DISPONIBLE:
             st.session_state.ultimo_error_gemini = "Falta 'google-genai' en requirements.txt"
@@ -275,16 +280,15 @@ def responder_pregunta_en_vivo(
     if not respuesta:
         respuesta = generar_respaldo_local(usuario, pregunta, es_vip, nombre_ia)
 
-    intro_voz = f"{usuario} pregunta: {pregunta}." if es_pregunta_chat else f"{usuario} comenta: {pregunta}."
     texto_locucion = f"{intro_voz} {respuesta}"
-
     b64_voz = ""
     if es_vip or narrar_gratis:
         b64_voz = generar_audio_voz(item_id, texto_locucion, voz_codigo, ritmo, tono)
 
     resultado = (respuesta, b64_voz)
-    # Guardamos en caché tanto la respuesta de Gemini como el respaldo de ese turno para no repetir llamadas en el mismo ID
-    st.session_state.cache_respuestas_live[clave_cache] = resultado
+    # Solo guardar en caché permanente si Gemini respondió exitosamente
+    if uso_gemini:
+        st.session_state.cache_respuestas_live[clave_cache] = resultado
     return resultado
 
 def avanzar_siguiente_pregunta(df: pd.DataFrame):
@@ -1072,6 +1076,7 @@ def render_cabina_hud():
 
         usuario = str(actual["usuario_nombre"])
         pregunta = str(actual["pregunta"])
+        resp_previa = str(actual.get("respuesta_ia") or "")
         es_vip = str(actual.get("vip", "NO")).upper() == "SI"
 
         duracion_turno = tiempo_vip if es_vip else tiempo_normal
@@ -1082,7 +1087,7 @@ def render_cabina_hud():
             st.rerun()
 
         respuesta_ia, b64_voz = responder_pregunta_en_vivo(
-            item_id, fila_idx, usuario, pregunta, es_vip, nombre_ia,
+            item_id, fila_idx, usuario, pregunta, resp_previa, es_vip, nombre_ia,
             personalidad_activa, voz_code, ritmo_voz, tono_voz, narrar_todas
         )
 

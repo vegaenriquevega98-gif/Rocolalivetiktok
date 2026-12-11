@@ -27,7 +27,7 @@ try:
 except ImportError:
     GENAI_DISPONIBLE = False
 
-st.set_page_config(page_title="IA Lectora de Chat en Vivo - TikTok Live", page_icon="🤖", layout="wide")
+st.set_page_config(page_title="Avatar IA Parlante - TikTok Live", page_icon="🤖", layout="wide")
 
 st.markdown("""
 <style>
@@ -36,14 +36,14 @@ st.markdown("""
     background: radial-gradient(circle at top right, #0F2942 0%, #0F172A 65%, #080C16 100%);
     border: 2px solid #06B6D4;
     border-radius: 20px;
-    padding: 22px 26px;
+    padding: 20px 24px;
     box-shadow: 0 0 32px rgba(6, 182, 212, 0.28);
 }
 .ai-card-vip {
     background: radial-gradient(circle at top right, #422006 0%, #1E1B4B 60%, #080C16 100%);
     border: 3px solid #F59E0B;
     border-radius: 20px;
-    padding: 22px 26px;
+    padding: 20px 24px;
     box-shadow: 0 0 38px rgba(245, 158, 11, 0.45);
 }
 .cat-badge {
@@ -72,9 +72,9 @@ st.markdown("""
     border: 1px solid #334155;
     border-left: 5px solid #38BDF8;
     border-radius: 12px;
-    padding: 13px 16px;
-    margin-top: 14px;
-    font-size: 1.08rem;
+    padding: 12px 16px;
+    margin-top: 12px;
+    font-size: 1.06rem;
     color: #E2E8F0;
 }
 .answer-box {
@@ -82,9 +82,9 @@ st.markdown("""
     border: 1px solid #475569;
     border-left: 5px solid #10B981;
     border-radius: 14px;
-    padding: 16px 20px;
+    padding: 15px 18px;
     margin-top: 12px;
-    font-size: 1.15rem;
+    font-size: 1.14rem;
     line-height: 1.55;
     color: #F8FAFC;
 }
@@ -318,15 +318,267 @@ def avanzar_siguiente_pregunta(df: pd.DataFrame):
         if "429" in str(e):
             st.session_state.pausa_cuota_hasta = time.time() + 20.0
 
+def construir_html_avatar_hablando(
+    item_id: str,
+    usuario: str,
+    categoria: str,
+    es_vip: bool,
+    b64_voz: str,
+    texto_js: str,
+    url_imagen_custom: str = ""
+) -> str:
+    color_orbe = "#F59E0B" if es_vip else "#06B6D4"
+    color_acento = "#F97316" if es_vip else "#10B981"
+    etiqueta_estado = "👑 MODO VIP ACTIVO" if es_vip else "EN VIVO • LEYENDO CHAT"
+
+    if url_imagen_custom.strip():
+        visual_avatar = f"""
+        <div class="custom-avatar-frame">
+            <img src="{url_imagen_custom.strip()}" class="custom-avatar-img" />
+            <div class="voice-bars-overlay" id="voiceBars">
+                <span></span><span></span><span></span><span></span><span></span>
+            </div>
+        </div>
+        """
+    else:
+        visual_avatar = f"""
+        <svg viewBox="0 0 180 180" class="ai-face-svg" id="aiFaceSvg">
+            <defs>
+                <radialGradient id="headGrad" cx="50%" cy="40%" r="60%">
+                    <stop offset="0%" stop-color="#1E293B"/>
+                    <stop offset="75%" stop-color="#0F172A"/>
+                    <stop offset="100%" stop-color="#020617"/>
+                </radialGradient>
+                <linearGradient id="visorGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                    <stop offset="0%" stop-color="{color_orbe}"/>
+                    <stop offset="100%" stop-color="{color_acento}"/>
+                </linearGradient>
+            </defs>
+            <!-- Aura externa -->
+            <circle cx="90" cy="90" r="82" fill="none" stroke="{color_orbe}" stroke-width="2" stroke-dasharray="10 6" opacity="0.65" class="spin-ring"/>
+            <!-- Antenas laterales -->
+            <rect x="20" y="68" width="10" height="44" rx="5" fill="{color_orbe}"/>
+            <rect x="150" y="68" width="10" height="44" rx="5" fill="{color_orbe}"/>
+            <!-- Cabeza robot IA -->
+            <rect x="32" y="28" width="116" height="124" rx="34" fill="url(#headGrad)" stroke="{color_orbe}" stroke-width="3.5"/>
+            <!-- Visor de ojos -->
+            <rect x="46" y="54" width="88" height="34" rx="14" fill="#020617" stroke="#334155" stroke-width="2"/>
+            <!-- Ojos brillantes con parpadeo -->
+            <circle cx="70" cy="71" r="9" fill="url(#visorGrad)" class="ai-eye"/>
+            <circle cx="110" cy="71" r="9" fill="url(#visorGrad)" class="ai-eye"/>
+            <circle cx="73" cy="68" r="3" fill="#FFFFFF"/>
+            <circle cx="113" cy="68" r="3" fill="#FFFFFF"/>
+            <!-- Boca parlante / Ecualizador sincronizado -->
+            <rect x="52" y="104" width="76" height="28" rx="12" fill="#020617" stroke="{color_orbe}" stroke-width="1.8"/>
+            <g id="mouthBars" class="mouth-idle">
+                <rect x="62" y="114" width="6" height="8" rx="3" fill="{color_acento}" class="mbar b1"/>
+                <rect x="74" y="112" width="6" height="12" rx="3" fill="{color_orbe}" class="mbar b2"/>
+                <rect x="86" y="110" width="6" height="16" rx="3" fill="#FFFFFF" class="mbar b3"/>
+                <rect x="98" y="112" width="6" height="12" rx="3" fill="{color_orbe}" class="mbar b4"/>
+                <rect x="110" y="114" width="6" height="8" rx="3" fill="{color_acento}" class="mbar b5"/>
+            </g>
+        </svg>
+        """
+
+    return f"""
+<div class="ai-stage">
+    <div class="avatar-box">
+        {visual_avatar}
+    </div>
+    <div class="ai-info">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span class="live-dot" id="liveDot"></span>
+            <span style="color: {color_orbe}; font-weight: 900; font-size: 0.84rem; letter-spacing: 1.3px;">
+                {etiqueta_estado} • {categoria}
+            </span>
+        </div>
+        <div style="color: #FFFFFF; font-size: 1.65rem; font-weight: 900; margin: 6px 0 6px 0;">
+            Respondiendo a @{usuario}
+        </div>
+        <div id="statusVoz" style="color: #94A3B8; font-size: 0.9rem; margin-bottom: 12px;">
+            🎙️ Sincronizando voz en directo...
+        </div>
+        <button onclick="hablarIA(true)" style="background: linear-gradient(90deg, {color_orbe}, {color_acento}); border: none; color: #000; font-weight: 900; padding: 8px 16px; border-radius: 10px; cursor: pointer; font-size: 0.86rem; box-shadow: 0 4px 14px rgba(0,0,0,0.4);">
+            🔊 Escuchar / Repetir Respuesta IA
+        </button>
+    </div>
+</div>
+<style>
+.ai-stage {{
+    background: radial-gradient(circle at left, #0F2942 0%, #080C16 75%);
+    border: 2px solid {color_orbe};
+    border-radius: 20px;
+    padding: 16px 22px;
+    display: flex;
+    align-items: center;
+    gap: 22px;
+    font-family: sans-serif;
+    box-shadow: 0 0 28px rgba(6, 182, 212, 0.28);
+}}
+.avatar-box {{
+    width: 142px;
+    height: 142px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}}
+.ai-face-svg {{
+    width: 140px;
+    height: 140px;
+    filter: drop-shadow(0 0 12px {color_orbe});
+}}
+.custom-avatar-frame {{
+    position: relative;
+    width: 134px;
+    height: 134px;
+    border-radius: 50%;
+    border: 3px solid {color_orbe};
+    box-shadow: 0 0 22px {color_orbe};
+    overflow: hidden;
+}}
+.custom-avatar-img {{
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}}
+.voice-bars-overlay {{
+    position: absolute;
+    bottom: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 4px;
+    background: rgba(2, 6, 23, 0.78);
+    padding: 4px 10px;
+    border-radius: 12px;
+}}
+.voice-bars-overlay span {{
+    width: 4px;
+    height: 10px;
+    background: {color_orbe};
+    border-radius: 2px;
+}}
+.speaking .voice-bars-overlay span {{
+    animation: barBounce 0.35s ease-in-out infinite alternate;
+}}
+.speaking .voice-bars-overlay span:nth-child(2) {{ animation-delay: 0.1s; }}
+.speaking .voice-bars-overlay span:nth-child(3) {{ animation-delay: 0.2s; }}
+.speaking .voice-bars-overlay span:nth-child(4) {{ animation-delay: 0.15s; }}
+.spin-ring {{
+    transform-origin: 90px 90px;
+    animation: spinSlow 14s linear infinite;
+}}
+@keyframes spinSlow {{
+    100% {{ transform: rotate(360deg); }}
+}}
+.ai-eye {{
+    transform-origin: center;
+    animation: blinkEye 4.5s infinite;
+}}
+@keyframes blinkEye {{
+    0%, 94%, 100% {{ transform: scaleY(1); }}
+    97% {{ transform: scaleY(0.1); }}
+}}
+/* Animación de la boca cuando la IA está hablando */
+.speaking .mbar {{
+    transform-origin: center 118px;
+    animation: mouthTalk 0.26s ease-in-out infinite alternate;
+}}
+.speaking .b1 {{ animation-duration: 0.22s; }}
+.speaking .b2 {{ animation-duration: 0.31s; animation-delay: 0.06s; }}
+.speaking .b3 {{ animation-duration: 0.19s; animation-delay: 0.12s; }}
+.speaking .b4 {{ animation-duration: 0.28s; animation-delay: 0.04s; }}
+.speaking .b5 {{ animation-duration: 0.24s; animation-delay: 0.09s; }}
+@keyframes mouthTalk {{
+    0% {{ transform: scaleY(0.45); }}
+    100% {{ transform: scaleY(1.55); }}
+}}
+@keyframes barBounce {{
+    0% {{ height: 5px; }}
+    100% {{ height: 18px; }}
+}}
+.live-dot {{
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #10B981;
+    box-shadow: 0 0 10px #10B981;
+    display: inline-block;
+}}
+.ai-info {{ flex-grow: 1; }}
+</style>
+<script>
+var b64Voz = "{b64_voz}";
+var textoIA = "{texto_js}";
+var itemId = "{item_id}";
+var audioObj = null;
+
+function activarAnimacionHabla(activa) {{
+    var cont = document.querySelector(".avatar-box");
+    var st = document.getElementById("statusVoz");
+    if (!cont) return;
+    if (activa) {{
+        cont.classList.add("speaking");
+        if (st) st.innerText = "🗣️ IA hablando en vivo...";
+    }} else {{
+        cont.classList.remove("speaking");
+        if (st) st.innerText = "🤖 Esperando siguiente comentario...";
+    }}
+}}
+
+function hablarIA(forzar) {{
+    var clave = "ialive_hablo_" + itemId;
+    if (!forzar && sessionStorage.getItem(clave) === "1") return;
+    if (b64Voz) {{
+        if (audioObj) audioObj.pause();
+        audioObj = new Audio("data:audio/mp3;base64," + b64Voz);
+        audioObj.volume = 1.0;
+        audioObj.onplay = function() {{
+            sessionStorage.setItem(clave, "1");
+            activarAnimacionHabla(true);
+        }};
+        audioObj.onended = function() {{ activarAnimacionHabla(false); }};
+        audioObj.onerror = function() {{ activarAnimacionHabla(false); }};
+        audioObj.play().catch(function() {{ hablarNativo(clave); }});
+    }} else {{
+        hablarNativo(clave);
+    }}
+}}
+
+function hablarNativo(clave) {{
+    if (!('speechSynthesis' in window) || !textoIA) return;
+    window.speechSynthesis.cancel();
+    var u = new SpeechSynthesisUtterance(textoIA);
+    u.lang = 'es-ES';
+    u.rate = 1.08;
+    u.onstart = function() {{
+        sessionStorage.setItem(clave, "1");
+        activarAnimacionHabla(true);
+    }};
+    u.onend = function() {{ activarAnimacionHabla(false); }};
+    window.speechSynthesis.speak(u);
+}}
+
+hablarIA(false);
+</script>
+"""
+
 # ---------------- PANEL LATERAL ----------------
 with st.sidebar:
-    st.header("🤖 Control IA Lectora de Chat")
+    st.header("🤖 Control Avatar IA Live")
 
     clave_detectada = bool(obtener_clave_gemini())
     if GENAI_DISPONIBLE and clave_detectada and not st.session_state.ultimo_error_gemini:
         st.success("✅ Gemini IA leyendo y respondiendo")
     else:
         st.warning(f"⚠️ Gemini IA: {st.session_state.ultimo_error_gemini or 'Configura GEMINI_API_KEY válida en Secrets'}")
+
+    url_avatar_custom = st.text_input(
+        "URL Imagen Avatar IA (Opcional)",
+        value="",
+        placeholder="Deja vacío para usar el Robot IA animado"
+    )
 
     personalidades = {
         "🤖 Asistente Inteligente y Directo": "Claro, amable, preciso y fácil de entender para todo público",
@@ -342,7 +594,7 @@ with st.sidebar:
         "👩 Voz Femenina Clara": ("es-CO-SalomeNeural", "+8%", "0Hz"),
         "🔥 Locutor Dinámico": ("es-CO-GonzaloNeural", "+10%", "-2Hz"),
     }
-    voz_sel = st.selectbox("Voz del Locutor IA", list(voces_ia.keys()))
+    voz_sel = st.selectbox("Voz del Avatar IA", list(voces_ia.keys()))
     voz_code, ritmo_voz, tono_voz = voces_ia[voz_sel]
 
     tiempo_normal = st.slider("Segundos en pantalla (Chat Normal)", min_value=12, max_value=45, value=20)
@@ -412,91 +664,29 @@ with col_main:
         es_preg = "?" in pregunta_activa or "¿" in pregunta_activa
         intro_js = f"{usuario_activo} pregunta: {pregunta_activa}." if es_preg else f"{usuario_activo} comenta: {pregunta_activa}."
         texto_js = f"{intro_js} {respuesta_activa}".replace('"', "'").replace("\n", " ")
-        color_orbe = "#F59E0B" if es_vip_activo else "#06B6D4"
 
-        ai_core_html = f"""
-<div class="ai-stage">
-    <div class="ai-orb-wrap">
-        <div class="ai-orb">
-            <span style="font-size: 2rem;">🤖</span>
-        </div>
-    </div>
-    <div class="ai-info">
-        <div style="color: {color_orbe}; font-weight: 900; font-size: 0.82rem; letter-spacing: 1.4px;">
-            INTELIGENCIA ARTIFICIAL EN VIVO • {categoria_activa}
-        </div>
-        <div style="color: #FFFFFF; font-size: 1.55rem; font-weight: 900; margin: 4px 0 10px 0;">
-            Leyendo a @{usuario_activo}
-        </div>
-        <button onclick="hablarIA(true)" style="background: linear-gradient(90deg, {color_orbe}, #10B981); border: none; color: #000; font-weight: 900; padding: 7px 15px; border-radius: 8px; cursor: pointer; font-size: 0.84rem;">
-            🔊 Escuchar / Repetir Voz IA
-        </button>
-    </div>
-</div>
-<style>
-.ai-stage {{
-    background: radial-gradient(circle at left, #0F2942 0%, #080C16 75%);
-    border: 2px solid {color_orbe};
-    border-radius: 18px;
-    padding: 18px 22px;
-    display: flex;
-    align-items: center;
-    gap: 20px;
-    font-family: sans-serif;
-    box-shadow: 0 0 26px rgba(6, 182, 212, 0.25);
-}}
-.ai-orb-wrap {{ flex-shrink: 0; }}
-.ai-orb {{
-    width: 96px;
-    height: 96px;
-    border-radius: 50%;
-    background: radial-gradient(circle, #1E293B 20%, {color_orbe} 100%);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    box-shadow: 0 0 24px {color_orbe};
-    animation: aiPulse 2s ease-in-out infinite alternate;
-}}
-@keyframes aiPulse {{
-    0% {{ transform: scale(0.95); }}
-    100% {{ transform: scale(1.05); }}
-}}
-.ai-info {{ flex-grow: 1; }}
-</style>
-<script>
-var b64Voz = "{b64_voz_activa}";
-var textoIA = "{texto_js}";
-var itemId = "{item_id_activo}";
-var audioObj = null;
-
-function hablarIA(forzar) {{
-    var clave = "ialive_hablo_" + itemId;
-    if (!forzar && sessionStorage.getItem(clave) === "1") return;
-    if (b64Voz) {{
-        if (audioObj) audioObj.pause();
-        audioObj = new Audio("data:audio/mp3;base64," + b64Voz);
-        audioObj.volume = 1.0;
-        audioObj.onplay = function() {{ sessionStorage.setItem(clave, "1"); }};
-        audioObj.play().catch(function() {{ hablarNativo(clave); }});
-    }} else {{
-        hablarNativo(clave);
-    }}
-}}
-
-function hablarNativo(clave) {{
-    if (!('speechSynthesis' in window) || !textoIA) return;
-    window.speechSynthesis.cancel();
-    var u = new SpeechSynthesisUtterance(textoIA);
-    u.lang = 'es-ES';
-    u.rate = 1.08;
-    u.onstart = function() {{ sessionStorage.setItem(clave, "1"); }};
-    window.speechSynthesis.speak(u);
-}}
-
-hablarIA(false);
-</script>
-"""
-        components.html(ai_core_html, height=150)
+        avatar_html = construir_html_avatar_hablando(
+            item_id_activo,
+            usuario_activo,
+            categoria_activa,
+            es_vip_activo,
+            b64_voz_activa,
+            texto_js,
+            url_avatar_custom
+        )
+        components.html(avatar_html, height=185)
+    else:
+        # Mostrar el avatar en reposo cuando aún no hay preguntas activas
+        avatar_reposo = construir_html_avatar_hablando(
+            "reposo",
+            "el chat en vivo",
+            "🤖 LISTO PARA RESPONDER",
+            False,
+            "",
+            "",
+            url_avatar_custom
+        )
+        components.html(avatar_reposo, height=185)
 
 @st.fragment(run_every=8)
 def render_ia_live_sincronizada():
@@ -505,7 +695,7 @@ def render_ia_live_sincronizada():
 
     with col_main:
         if df.empty or "estado" not in df.columns:
-            st.info("🤖 IA lista en vivo. ¡Escribe cualquier pregunta o comentario en el chat del Live!")
+            st.info("🤖 Avatar IA listo en vivo. ¡Escribe cualquier pregunta o comentario en el chat del Live!")
         else:
             df["estado"] = df["estado"].astype(str).str.strip()
             mostrando_df = df[df["estado"] == "mostrando"]

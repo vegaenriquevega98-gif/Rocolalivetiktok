@@ -5,6 +5,7 @@ import html
 import io
 import random
 import time
+import uuid
 import streamlit as st
 import streamlit.components.v1 as components
 import pandas as pd
@@ -36,6 +37,14 @@ ENCABEZADOS_9 = [
     "pregunta", "estado", "vip", "categoria", "respuesta_ia"
 ]
 ENCABEZADOS_GIFTS = ["timestamp", "usuario_id", "usuario_nombre", "cantidad"]
+
+PREGUNTAS_EJEMPLO = [
+    ("CarlosTech", "¿Qué diferencia real hay entre pantalla AMOLED y OLED?"),
+    ("Valeria_VE", "¿Cuál es el mejor teléfono calidad precio para juegos hoy?"),
+    ("Andres99", "¿Cómo puedo mejorar la duración de la batería de mi celular?"),
+    ("SofiaLive", "¿Qué consejo me das para crecer rápido en transmisiones en vivo?"),
+    ("LuisGamer", "¿Es mejor 120Hz en pantalla o un procesador más potente?"),
+]
 
 @st.cache_resource
 def conectar_sheets():
@@ -107,6 +116,40 @@ def obtener_datos_seguros(forzar: bool = False) -> tuple[list[dict], list[dict]]
         if "429" in str(e):
             st.session_state.pausa_cuota_hasta = ahora + 20.0
         return st.session_state.respaldo_ia, st.session_state.respaldo_gifts
+
+def inyectar_pregunta_prueba(texto_custom: str, es_vip: bool):
+    datos_actuales, _ = obtener_datos_seguros(forzar=True)
+    hay_mostrando = any(str(r.get("estado", "")).strip() == "mostrando" for r in datos_actuales)
+    estado_dest = "en_cola" if hay_mostrando else "mostrando"
+
+    usuario_demo, pregunta_demo = random.choice(PREGUNTAS_EJEMPLO)
+    if texto_custom.strip():
+        usuario_demo = "Gina_Test"
+        pregunta_demo = texto_custom.strip()
+
+    nuevo_id = f"tst_{str(uuid.uuid4())[:5]}"
+    ts_str = time.strftime("%Y-%m-%d %H:%M:%S")
+    fila = [
+        nuevo_id,
+        ts_str,
+        usuario_demo.lower(),
+        usuario_demo,
+        pregunta_demo,
+        estado_dest,
+        "SI" if es_vip else "NO",
+        "PREGUNTA",
+        ""
+    ]
+    ws.append_row(fila, value_input_option="USER_ENTERED")
+
+    if es_vip:
+        ws_gifts.append_row([ts_str, usuario_demo.lower(), usuario_demo, 5], value_input_option="USER_ENTERED")
+
+    if estado_dest == "mostrando":
+        st.session_state.pregunta_actual_id = nuevo_id
+        st.session_state.inicio_pregunta = time.time()
+
+    st.session_state.ts_lectura_ia = 0.0
 
 def obtener_claves_gemini() -> list[str]:
     claves = []
@@ -208,7 +251,6 @@ def responder_pregunta_en_vivo(
     es_pregunta_chat = "?" in pregunta or "¿" in pregunta
     intro_voz = f"{usuario} pregunta: {pregunta}." if es_pregunta_chat else f"{usuario} comenta: {pregunta}."
 
-    # Si ya existe una respuesta guardada en Google Sheets para este ID, reutilizarla sin gastar cuota
     if respuesta_guardada and len(respuesta_guardada.strip()) > 8:
         resp_limpia = respuesta_guardada.strip()
         b64_voz = generar_audio_voz(item_id, f"{intro_voz} {resp_limpia}", voz_codigo, ritmo, tono) if (es_vip or narrar_gratis) else ""
@@ -262,7 +304,6 @@ def responder_pregunta_en_vivo(
                             hubo_429 = True
                             break
                         if "API_KEY_INVALID" in msg_err or "400" in msg_err:
-                            # Esta clave específica es inválida; probar la siguiente clave
                             break
                 if uso_gemini:
                     break
@@ -286,7 +327,6 @@ def responder_pregunta_en_vivo(
         b64_voz = generar_audio_voz(item_id, texto_locucion, voz_codigo, ritmo, tono)
 
     resultado = (respuesta, b64_voz)
-    # Solo guardar en caché permanente si Gemini respondió exitosamente
     if uso_gemini:
         st.session_state.cache_respuestas_live[clave_cache] = resultado
     return resultado
@@ -332,6 +372,23 @@ with st.sidebar:
     else:
         st.warning(f"⚠️ Gemini IA: {st.session_state.ultimo_error_gemini or 'Revisar GEMINI_API_KEY en Secrets'}")
 
+    st.subheader("🧪 Modo Prueba (Sin Live)")
+    texto_prueba_custom = st.text_input(
+        "Pregunta de prueba (opcional)",
+        value="",
+        placeholder="Vacío = pregunta aleatoria automática"
+    )
+    col_p1, col_p2 = st.columns(2)
+    with col_p1:
+        if st.button("💬 Probar Normal", use_container_width=True):
+            inyectar_pregunta_prueba(texto_prueba_custom, es_vip=False)
+            st.rerun()
+    with col_p2:
+        if st.button("👑 Probar VIP", use_container_width=True):
+            inyectar_pregunta_prueba(texto_prueba_custom, es_vip=True)
+            st.rerun()
+
+    st.divider()
     nombre_ia = st.text_input("Nombre del Avatar IA", value="NOVA")
     marca_canal = st.text_input("Marca / Canal en cabecera", value="TUCELLDATA • @ginamelendez198")
     meta_regalos = st.number_input("Meta de Regalos del Live", min_value=10, max_value=10000, value=500, step=50)

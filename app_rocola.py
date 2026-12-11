@@ -27,24 +27,50 @@ try:
 except ImportError:
     GENAI_DISPONIBLE = False
 
-st.set_page_config(page_title="Avatar IA Parlante - TikTok Live", page_icon="🤖", layout="wide")
+# Layout centrado ideal para transmisión vertical 9:16 en TikTok Live
+st.set_page_config(page_title="Avatar IA Parlante - TikTok Live", page_icon="🤖", layout="centered")
 
 st.markdown("""
 <style>
-.stApp { background-color: #060913; color: #FFFFFF; }
+.stApp {
+    background-color: #060913;
+    color: #FFFFFF;
+}
+/* Contenedor principal centrado y ajustado al encuadre vertical del Live */
+.block-container {
+    max-width: 540px !important;
+    padding-top: 1.1rem !important;
+    padding-bottom: 1.5rem !important;
+    padding-left: 0.9rem !important;
+    padding-right: 0.9rem !important;
+    margin: 0 auto !important;
+}
+.cmd-banner {
+    background: linear-gradient(90deg, #0F172A, #164E63, #0F172A);
+    border: 1px solid #06B6D4;
+    padding: 10px 14px;
+    border-radius: 14px;
+    text-align: center;
+    font-size: 0.94rem;
+    margin: 0 auto 12px auto;
+}
 .ai-card {
-    background: radial-gradient(circle at top right, #0F2942 0%, #0F172A 65%, #080C16 100%);
+    background: radial-gradient(circle at top, #0F2942 0%, #0F172A 65%, #080C16 100%);
     border: 2px solid #06B6D4;
     border-radius: 20px;
-    padding: 20px 24px;
+    padding: 18px 20px;
     box-shadow: 0 0 32px rgba(6, 182, 212, 0.28);
+    text-align: center;
+    margin: 0 auto;
 }
 .ai-card-vip {
-    background: radial-gradient(circle at top right, #422006 0%, #1E1B4B 60%, #080C16 100%);
+    background: radial-gradient(circle at top, #422006 0%, #1E1B4B 60%, #080C16 100%);
     border: 3px solid #F59E0B;
     border-radius: 20px;
-    padding: 20px 24px;
+    padding: 18px 20px;
     box-shadow: 0 0 38px rgba(245, 158, 11, 0.45);
+    text-align: center;
+    margin: 0 auto;
 }
 .cat-badge {
     background: #164E63;
@@ -52,7 +78,7 @@ st.markdown("""
     border: 1px solid #06B6D4;
     padding: 4px 14px;
     border-radius: 20px;
-    font-size: 0.84rem;
+    font-size: 0.8rem;
     font-weight: 800;
     letter-spacing: 0.8px;
     display: inline-block;
@@ -63,53 +89,58 @@ st.markdown("""
     font-weight: 900;
     padding: 4px 14px;
     border-radius: 20px;
-    font-size: 0.84rem;
-    margin-left: 8px;
+    font-size: 0.8rem;
+    margin-left: 6px;
     display: inline-block;
 }
 .question-box {
-    background: rgba(30, 41, 59, 0.78);
+    background: rgba(30, 41, 59, 0.82);
     border: 1px solid #334155;
-    border-left: 5px solid #38BDF8;
+    border-top: 3px solid #38BDF8;
     border-radius: 12px;
-    padding: 12px 16px;
+    padding: 11px 14px;
     margin-top: 12px;
-    font-size: 1.06rem;
+    font-size: 1.02rem;
     color: #E2E8F0;
+    text-align: center;
 }
 .answer-box {
-    background: rgba(15, 23, 42, 0.94);
+    background: rgba(15, 23, 42, 0.95);
     border: 1px solid #475569;
-    border-left: 5px solid #10B981;
+    border-top: 3px solid #10B981;
     border-radius: 14px;
-    padding: 15px 18px;
-    margin-top: 12px;
-    font-size: 1.14rem;
-    line-height: 1.55;
+    padding: 14px 16px;
+    margin-top: 10px;
+    font-size: 1.12rem;
+    line-height: 1.52;
     color: #F8FAFC;
+    text-align: center;
+}
+.queue-box-title {
+    text-align: center;
+    font-size: 1.05rem;
+    font-weight: 800;
+    color: #94A3B8;
+    margin-top: 14px;
+    margin-bottom: 8px;
 }
 .queue-item {
     background-color: #0F172A;
+    border: 1px solid #1E293B;
     border-left: 4px solid #06B6D4;
-    padding: 10px 14px;
+    padding: 8px 12px;
     border-radius: 10px;
-    margin-bottom: 8px;
+    margin-bottom: 6px;
+    text-align: center;
 }
 .queue-item-vip {
     background-color: #271C08;
+    border: 1px solid #B45309;
     border-left: 4px solid #F59E0B;
-    padding: 10px 14px;
+    padding: 8px 12px;
     border-radius: 10px;
-    margin-bottom: 8px;
-}
-.cmd-banner {
-    background: linear-gradient(90deg, #0F172A, #164E63, #0F172A);
-    border: 1px solid #06B6D4;
-    padding: 12px 16px;
-    border-radius: 14px;
+    margin-bottom: 6px;
     text-align: center;
-    font-size: 1.04rem;
-    margin-bottom: 16px;
 }
 </style>
 """, unsafe_allow_html=True)
@@ -235,7 +266,7 @@ def responder_pregunta_en_vivo(
     if GENAI_DISPONIBLE and api_key:
         try:
             client_ai = genai.Client(api_key=api_key)
-            limite_palabras = "60 palabras" if es_vip else "38 palabras"
+            limite_palabras = "55 palabras" if es_vip else "36 palabras"
             nivel_vip = (
                 "El usuario envió un regalo VIP: dale una respuesta completa, reveladora y con un dato extra valioso."
                 if es_vip else
@@ -318,7 +349,7 @@ def avanzar_siguiente_pregunta(df: pd.DataFrame):
         if "429" in str(e):
             st.session_state.pausa_cuota_hasta = time.time() + 20.0
 
-def construir_html_avatar_hablando(
+def construir_html_avatar_centrado(
     item_id: str,
     usuario: str,
     categoria: str,
@@ -330,6 +361,7 @@ def construir_html_avatar_hablando(
     color_orbe = "#F59E0B" if es_vip else "#06B6D4"
     color_acento = "#F97316" if es_vip else "#10B981"
     etiqueta_estado = "👑 MODO VIP ACTIVO" if es_vip else "EN VIVO • LEYENDO CHAT"
+    mostrar_boton = item_id != "reposo"
 
     if url_imagen_custom.strip():
         visual_avatar = f"""
@@ -354,88 +386,104 @@ def construir_html_avatar_hablando(
                     <stop offset="100%" stop-color="{color_acento}"/>
                 </linearGradient>
             </defs>
-            <!-- Aura externa -->
-            <circle cx="90" cy="90" r="82" fill="none" stroke="{color_orbe}" stroke-width="2" stroke-dasharray="10 6" opacity="0.65" class="spin-ring"/>
-            <!-- Antenas laterales -->
-            <rect x="20" y="68" width="10" height="44" rx="5" fill="{color_orbe}"/>
-            <rect x="150" y="68" width="10" height="44" rx="5" fill="{color_orbe}"/>
-            <!-- Cabeza robot IA -->
-            <rect x="32" y="28" width="116" height="124" rx="34" fill="url(#headGrad)" stroke="{color_orbe}" stroke-width="3.5"/>
-            <!-- Visor de ojos -->
-            <rect x="46" y="54" width="88" height="34" rx="14" fill="#020617" stroke="#334155" stroke-width="2"/>
-            <!-- Ojos brillantes con parpadeo -->
-            <circle cx="70" cy="71" r="9" fill="url(#visorGrad)" class="ai-eye"/>
-            <circle cx="110" cy="71" r="9" fill="url(#visorGrad)" class="ai-eye"/>
-            <circle cx="73" cy="68" r="3" fill="#FFFFFF"/>
-            <circle cx="113" cy="68" r="3" fill="#FFFFFF"/>
-            <!-- Boca parlante / Ecualizador sincronizado -->
-            <rect x="52" y="104" width="76" height="28" rx="12" fill="#020617" stroke="{color_orbe}" stroke-width="1.8"/>
+            <circle cx="90" cy="90" r="83" fill="none" stroke="{color_orbe}" stroke-width="2.5" stroke-dasharray="10 6" opacity="0.7" class="spin-ring"/>
+            <rect x="18" y="68" width="10" height="44" rx="5" fill="{color_orbe}"/>
+            <rect x="152" y="68" width="10" height="44" rx="5" fill="{color_orbe}"/>
+            <rect x="30" y="26" width="120" height="128" rx="36" fill="url(#headGrad)" stroke="{color_orbe}" stroke-width="3.5"/>
+            <rect x="45" y="54" width="90" height="34" rx="14" fill="#020617" stroke="#334155" stroke-width="2"/>
+            <circle cx="70" cy="71" r="9.5" fill="url(#visorGrad)" class="ai-eye"/>
+            <circle cx="110" cy="71" r="9.5" fill="url(#visorGrad)" class="ai-eye"/>
+            <circle cx="73" cy="68" r="3.2" fill="#FFFFFF"/>
+            <circle cx="113" cy="68" r="3.2" fill="#FFFFFF"/>
+            <rect x="50" y="104" width="80" height="30" rx="13" fill="#020617" stroke="{color_orbe}" stroke-width="2"/>
             <g id="mouthBars" class="mouth-idle">
-                <rect x="62" y="114" width="6" height="8" rx="3" fill="{color_acento}" class="mbar b1"/>
-                <rect x="74" y="112" width="6" height="12" rx="3" fill="{color_orbe}" class="mbar b2"/>
-                <rect x="86" y="110" width="6" height="16" rx="3" fill="#FFFFFF" class="mbar b3"/>
-                <rect x="98" y="112" width="6" height="12" rx="3" fill="{color_orbe}" class="mbar b4"/>
-                <rect x="110" y="114" width="6" height="8" rx="3" fill="{color_acento}" class="mbar b5"/>
+                <rect x="60" y="115" width="7" height="8" rx="3.5" fill="{color_acento}" class="mbar b1"/>
+                <rect x="73" y="113" width="7" height="12" rx="3.5" fill="{color_orbe}" class="mbar b2"/>
+                <rect x="86" y="111" width="7" height="16" rx="3.5" fill="#FFFFFF" class="mbar b3"/>
+                <rect x="99" y="113" width="7" height="12" rx="3.5" fill="{color_orbe}" class="mbar b4"/>
+                <rect x="112" y="115" width="7" height="8" rx="3.5" fill="{color_acento}" class="mbar b5"/>
             </g>
         </svg>
         """
 
+    boton_html = (
+        f'<button onclick="hablarIA(true)" style="margin-top:8px; background: linear-gradient(90deg, {color_orbe}, {color_acento}); border: none; color: #000; font-weight: 900; padding: 6px 16px; border-radius: 20px; cursor: pointer; font-size: 0.82rem;">'
+        f'🔊 Escuchar / Repetir Voz IA</button>'
+        if mostrar_boton else ""
+    )
+
     return f"""
-<div class="ai-stage">
+<div class="ai-stage-center">
+    <div class="status-pill">
+        <span class="live-dot"></span>
+        <span>{etiqueta_estado} • {categoria}</span>
+    </div>
     <div class="avatar-box">
         {visual_avatar}
     </div>
-    <div class="ai-info">
-        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-            <span class="live-dot" id="liveDot"></span>
-            <span style="color: {color_orbe}; font-weight: 900; font-size: 0.84rem; letter-spacing: 1.3px;">
-                {etiqueta_estado} • {categoria}
-            </span>
-        </div>
-        <div style="color: #FFFFFF; font-size: 1.65rem; font-weight: 900; margin: 6px 0 6px 0;">
-            Respondiendo a @{usuario}
-        </div>
-        <div id="statusVoz" style="color: #94A3B8; font-size: 0.9rem; margin-bottom: 12px;">
-            🎙️ Sincronizando voz en directo...
-        </div>
-        <button onclick="hablarIA(true)" style="background: linear-gradient(90deg, {color_orbe}, {color_acento}); border: none; color: #000; font-weight: 900; padding: 8px 16px; border-radius: 10px; cursor: pointer; font-size: 0.86rem; box-shadow: 0 4px 14px rgba(0,0,0,0.4);">
-            🔊 Escuchar / Repetir Respuesta IA
-        </button>
+    <div class="user-target">
+        {('Respondiendo a <b>@' + usuario + '</b>') if mostrar_boton else '🤖 <b>IA Lista para responder el chat</b>'}
     </div>
+    <div id="statusVoz" class="status-sub">
+        {('🎙️ Sincronizando voz en directo...' if mostrar_boton else 'Escribe tu pregunta o comentario en el chat')}
+    </div>
+    {boton_html}
 </div>
 <style>
-.ai-stage {{
-    background: radial-gradient(circle at left, #0F2942 0%, #080C16 75%);
+body {{
+    margin: 0;
+    padding: 0;
+    background: transparent;
+}}
+.ai-stage-center {{
+    background: radial-gradient(circle at top, #0F2942 0%, #080C16 78%);
     border: 2px solid {color_orbe};
-    border-radius: 20px;
-    padding: 16px 22px;
+    border-radius: 22px;
+    padding: 14px 16px;
     display: flex;
+    flex-direction: column;
     align-items: center;
-    gap: 22px;
+    justify-content: center;
+    text-align: center;
     font-family: sans-serif;
     box-shadow: 0 0 28px rgba(6, 182, 212, 0.28);
 }}
+.status-pill {{
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    background: rgba(2, 6, 23, 0.78);
+    border: 1px solid {color_orbe};
+    color: {color_orbe};
+    font-weight: 900;
+    font-size: 0.78rem;
+    letter-spacing: 1px;
+    padding: 4px 12px;
+    border-radius: 20px;
+    margin-bottom: 8px;
+}}
 .avatar-box {{
-    width: 142px;
-    height: 142px;
-    flex-shrink: 0;
+    width: 158px;
+    height: 158px;
     display: flex;
     align-items: center;
     justify-content: center;
+    margin: 0 auto;
 }}
 .ai-face-svg {{
-    width: 140px;
-    height: 140px;
-    filter: drop-shadow(0 0 12px {color_orbe});
+    width: 156px;
+    height: 156px;
+    filter: drop-shadow(0 0 14px {color_orbe});
 }}
 .custom-avatar-frame {{
     position: relative;
-    width: 134px;
-    height: 134px;
+    width: 148px;
+    height: 148px;
     border-radius: 50%;
     border: 3px solid {color_orbe};
-    box-shadow: 0 0 22px {color_orbe};
+    box-shadow: 0 0 24px {color_orbe};
     overflow: hidden;
+    margin: 0 auto;
 }}
 .custom-avatar-img {{
     width: 100%;
@@ -449,7 +497,7 @@ def construir_html_avatar_hablando(
     transform: translateX(-50%);
     display: flex;
     gap: 4px;
-    background: rgba(2, 6, 23, 0.78);
+    background: rgba(2, 6, 23, 0.82);
     padding: 4px 10px;
     border-radius: 12px;
 }}
@@ -480,9 +528,8 @@ def construir_html_avatar_hablando(
     0%, 94%, 100% {{ transform: scaleY(1); }}
     97% {{ transform: scaleY(0.1); }}
 }}
-/* Animación de la boca cuando la IA está hablando */
 .speaking .mbar {{
-    transform-origin: center 118px;
+    transform-origin: center 119px;
     animation: mouthTalk 0.26s ease-in-out infinite alternate;
 }}
 .speaking .b1 {{ animation-duration: 0.22s; }}
@@ -492,21 +539,30 @@ def construir_html_avatar_hablando(
 .speaking .b5 {{ animation-duration: 0.24s; animation-delay: 0.09s; }}
 @keyframes mouthTalk {{
     0% {{ transform: scaleY(0.45); }}
-    100% {{ transform: scaleY(1.55); }}
+    100% {{ transform: scaleY(1.6); }}
 }}
 @keyframes barBounce {{
     0% {{ height: 5px; }}
     100% {{ height: 18px; }}
 }}
 .live-dot {{
-    width: 10px;
-    height: 10px;
+    width: 9px;
+    height: 9px;
     border-radius: 50%;
     background: #10B981;
     box-shadow: 0 0 10px #10B981;
     display: inline-block;
 }}
-.ai-info {{ flex-grow: 1; }}
+.user-target {{
+    color: #FFFFFF;
+    font-size: 1.38rem;
+    margin-top: 6px;
+}}
+.status-sub {{
+    color: #94A3B8;
+    font-size: 0.85rem;
+    margin-top: 2px;
+}}
 </style>
 <script>
 var b64Voz = "{b64_voz}";
@@ -523,7 +579,7 @@ function activarAnimacionHabla(activa) {{
         if (st) st.innerText = "🗣️ IA hablando en vivo...";
     }} else {{
         cont.classList.remove("speaking");
-        if (st) st.innerText = "🤖 Esperando siguiente comentario...";
+        if (st) st.innerText = "🤖 Escuchando el chat del directo...";
     }}
 }}
 
@@ -616,8 +672,8 @@ with st.sidebar:
 
 st.markdown("""
 <div class="cmd-banner">
-🤖 <b>¡Escribe tu pregunta o comentario en el chat y la IA te lee y responde en vivo!</b>
-&nbsp;|&nbsp; 🎁 <b>Envía un regalo = 👑 Prioridad VIP #1</b>
+🤖 <b>¡Escribe tu pregunta o comentario en el chat y la IA te responde en vivo!</b><br>
+🎁 <b>Regalo = 👑 Prioridad VIP #1</b>
 </div>
 """, unsafe_allow_html=True)
 
@@ -657,115 +713,108 @@ if not df_base.empty and "estado" in df_base.columns:
             narrar_todas
         )
 
-col_main, col_queue = st.columns([6, 4], gap="large")
+# 1. Avatar IA perfectamente centrado en la parte superior
+if item_id_activo:
+    es_preg = "?" in pregunta_activa or "¿" in pregunta_activa
+    intro_js = f"{usuario_activo} pregunta: {pregunta_activa}." if es_preg else f"{usuario_activo} comenta: {pregunta_activa}."
+    texto_js = f"{intro_js} {respuesta_activa}".replace('"', "'").replace("\n", " ")
 
-with col_main:
-    if item_id_activo:
-        es_preg = "?" in pregunta_activa or "¿" in pregunta_activa
-        intro_js = f"{usuario_activo} pregunta: {pregunta_activa}." if es_preg else f"{usuario_activo} comenta: {pregunta_activa}."
-        texto_js = f"{intro_js} {respuesta_activa}".replace('"', "'").replace("\n", " ")
+    avatar_html = construir_html_avatar_centrado(
+        item_id_activo,
+        usuario_activo,
+        categoria_activa,
+        es_vip_activo,
+        b64_voz_activa,
+        texto_js,
+        url_avatar_custom
+    )
+    components.html(avatar_html, height=300)
+else:
+    avatar_reposo = construir_html_avatar_centrado(
+        "reposo",
+        "el chat en vivo",
+        "🤖 LISTO PARA RESPONDER",
+        False,
+        "",
+        "",
+        url_avatar_custom
+    )
+    components.html(avatar_reposo, height=265)
 
-        avatar_html = construir_html_avatar_hablando(
-            item_id_activo,
-            usuario_activo,
-            categoria_activa,
-            es_vip_activo,
-            b64_voz_activa,
-            texto_js,
-            url_avatar_custom
-        )
-        components.html(avatar_html, height=185)
-    else:
-        # Mostrar el avatar en reposo cuando aún no hay preguntas activas
-        avatar_reposo = construir_html_avatar_hablando(
-            "reposo",
-            "el chat en vivo",
-            "🤖 LISTO PARA RESPONDER",
-            False,
-            "",
-            "",
-            url_avatar_custom
-        )
-        components.html(avatar_reposo, height=185)
-
+# 2. Tarjeta de respuesta y cola centradas justo debajo del avatar
 @st.fragment(run_every=8)
-def render_ia_live_sincronizada():
+def render_ia_live_centrada():
     datos = obtener_datos_seguros(forzar=False)
     df = pd.DataFrame(datos)
 
-    with col_main:
-        if df.empty or "estado" not in df.columns:
-            st.info("🤖 Avatar IA listo en vivo. ¡Escribe cualquier pregunta o comentario en el chat del Live!")
-        else:
-            df["estado"] = df["estado"].astype(str).str.strip()
-            mostrando_df = df[df["estado"] == "mostrando"]
-            en_cola_df = df[df["estado"] == "en_cola"].copy()
+    if df.empty or "estado" not in df.columns:
+        st.info("🤖 Avatar IA listo en vivo. ¡Escribe cualquier pregunta o comentario en el chat del Live!")
+        return
 
-            if mostrando_df.empty and not en_cola_df.empty:
-                avanzar_siguiente_pregunta(df)
-                st.rerun()
+    df["estado"] = df["estado"].astype(str).str.strip()
+    mostrando_df = df[df["estado"] == "mostrando"]
+    en_cola_df = df[df["estado"] == "en_cola"].copy()
 
-            if not mostrando_df.empty:
-                actual = mostrando_df.iloc[0]
-                item_id = str(actual["id"])
+    if mostrando_df.empty and not en_cola_df.empty:
+        avanzar_siguiente_pregunta(df)
+        st.rerun()
 
-                if st.session_state.pregunta_actual_id != item_id:
-                    st.session_state.pregunta_actual_id = item_id
-                    st.session_state.inicio_pregunta = time.time()
-                    st.rerun()
+    if not mostrando_df.empty:
+        actual = mostrando_df.iloc[0]
+        item_id = str(actual["id"])
 
-                usuario = str(actual["usuario_nombre"])
-                pregunta = str(actual["pregunta"])
-                categoria = str(actual.get("categoria") or "💬 COMENTARIO CHAT")
-                es_vip = str(actual.get("vip", "NO")).upper() == "SI"
+        if st.session_state.pregunta_actual_id != item_id:
+            st.session_state.pregunta_actual_id = item_id
+            st.session_state.inicio_pregunta = time.time()
+            st.rerun()
 
-                duracion_turno = tiempo_vip if es_vip else tiempo_normal
-                transcurrido = int(time.time() - st.session_state.inicio_pregunta)
+        usuario = str(actual["usuario_nombre"])
+        pregunta = str(actual["pregunta"])
+        categoria = str(actual.get("categoria") or "💬 COMENTARIO CHAT")
+        es_vip = str(actual.get("vip", "NO")).upper() == "SI"
 
-                if transcurrido >= duracion_turno:
-                    avanzar_siguiente_pregunta(df)
-                    st.rerun()
+        duracion_turno = tiempo_vip if es_vip else tiempo_normal
+        transcurrido = int(time.time() - st.session_state.inicio_pregunta)
 
-                clase_card = "ai-card-vip" if es_vip else "ai-card"
-                badge_vip = '<span class="vip-badge">👑 TURNO VIP</span>' if es_vip else ""
+        if transcurrido >= duracion_turno:
+            avanzar_siguiente_pregunta(df)
+            st.rerun()
 
-                tarjeta_html = (
-                    f'<div class="{clase_card}">'
-                    f'<div><span class="cat-badge">{categoria}</span>{badge_vip}</div>'
-                    f'<div class="question-box">💬 <b>@{usuario}:</b> "{pregunta}"</div>'
-                    f'<div class="answer-box">🤖 <b>IA:</b> {respuesta_activa}</div>'
-                    f'</div>'
-                )
-                st.markdown(tarjeta_html, unsafe_allow_html=True)
+        clase_card = "ai-card-vip" if es_vip else "ai-card"
+        badge_vip = '<span class="vip-badge">👑 TURNO VIP</span>' if es_vip else ""
 
-                restante = max(0, duracion_turno - transcurrido)
-                progreso = min(1.0, max(0.0, transcurrido / max(1, duracion_turno)))
-                st.progress(progreso, text=f"⏳ Siguiente comentario en {restante}s")
-            else:
-                st.info("⏳ Esperando preguntas o comentarios en el chat del Live...")
+        tarjeta_html = (
+            f'<div class="{clase_card}">'
+            f'<div><span class="cat-badge">{categoria}</span>{badge_vip}</div>'
+            f'<div class="question-box">💬 <b>@{usuario}:</b> "{pregunta}"</div>'
+            f'<div class="answer-box">🤖 <b>IA:</b> {respuesta_activa}</div>'
+            f'</div>'
+        )
+        st.markdown(tarjeta_html, unsafe_allow_html=True)
 
-    with col_queue:
-        if df.empty or "estado" not in df.columns:
-            st.subheader("💬 Comentarios en Cola (0)")
-            st.caption("La IA lee automáticamente el chat del directo.")
-        else:
-            en_cola_df = df[df["estado"].astype(str).str.strip() == "en_cola"].copy()
-            st.subheader(f"💬 Comentarios en Cola ({len(en_cola_df)})")
-            if en_cola_df.empty:
-                st.caption("Cola vacía. ¡Escribe cualquier pregunta en el chat!")
-            else:
-                en_cola_df["es_vip"] = en_cola_df["vip"].astype(str).str.upper() == "SI"
-                en_cola_df = en_cola_df.sort_values(by=["es_vip", "timestamp"], ascending=[False, True])
-                for idx, (_, item) in enumerate(en_cola_df.head(8).iterrows(), start=1):
-                    es_vip_item = item["es_vip"]
-                    clase_css = "queue-item-vip" if es_vip_item else "queue-item"
-                    etiqueta = "👑 #1 VIP • " if es_vip_item else f"#{idx} • "
-                    cola_html = (
-                        f'<div class="{clase_css}">'
-                        f'<div style="font-weight: bold; font-size: 0.96rem;">{etiqueta}@{item["usuario_nombre"]} <span style="color:#38BDF8; font-size:0.82rem;">({item.get("categoria", "")})</span></div>'
-                        f'<div style="font-size: 0.86rem; color: #CBD5E1; margin-top: 3px;">"{item["pregunta"]}"</div>'
-                        f'</div>'
-                    )
-                    st.markdown(cola_html, unsafe_allow_html=True)
+        restante = max(0, duracion_turno - transcurrido)
+        progreso = min(1.0, max(0.0, transcurrido / max(1, duracion_turno)))
+        st.progress(progreso, text=f"⏳ Siguiente comentario en {restante}s")
+    else:
+        st.info("⏳ Esperando preguntas o comentarios en el chat del Live...")
 
-render_ia_live_sincronizada()
+    # Cola compacta centrada debajo
+    st.markdown(f'<div class="queue-box-title">💬 Siguientes en Cola ({len(en_cola_df)})</div>', unsafe_allow_html=True)
+    if en_cola_df.empty:
+        st.markdown('<div style="text-align:center; color:#64748B; font-size:0.88rem;">Cola vacía. ¡Escribe tu pregunta en el chat!</div>', unsafe_allow_html=True)
+    else:
+        en_cola_df["es_vip"] = en_cola_df["vip"].astype(str).str.upper() == "SI"
+        en_cola_df = en_cola_df.sort_values(by=["es_vip", "timestamp"], ascending=[False, True])
+        for idx, (_, item) in enumerate(en_cola_df.head(4).iterrows(), start=1):
+            es_vip_item = item["es_vip"]
+            clase_css = "queue-item-vip" if es_vip_item else "queue-item"
+            etiqueta = "👑 #1 VIP • " if es_vip_item else f"#{idx} • "
+            cola_html = (
+                f'<div class="{clase_css}">'
+                f'<div style="font-weight: bold; font-size: 0.92rem;">{etiqueta}@{item["usuario_nombre"]}</div>'
+                f'<div style="font-size: 0.84rem; color: #CBD5E1; margin-top: 2px;">"{item["pregunta"]}"</div>'
+                f'</div>'
+            )
+            st.markdown(cola_html, unsafe_allow_html=True)
+
+render_ia_live_centrada()

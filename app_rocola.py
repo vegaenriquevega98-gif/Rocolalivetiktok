@@ -2,686 +2,445 @@ import streamlit as st
 import streamlit.components.v1 as components
 import gspread
 from google.oauth2.service_account import Credentials
-from google import genai
 import edge_tts
 import asyncio
 import base64
 import random
 import time
-from datetime import datetime
 
-# ---------------------------------------------------------
-# CONFIGURACIÓN DE PÁGINA Y OCULTAMIENTO DE INTERFAZ WEB
-# ---------------------------------------------------------
-st.set_page_config(
-    page_title="Oráculo Tarot Live",
-    page_icon="🔮",
-    layout="centered",
-    initial_sidebar_state="collapsed"
-)
+st.set_page_config(page_title="Estadio Interactivo Live", page_icon="⚽", layout="centered", initial_sidebar_state="collapsed")
 
-# Los 22 Arcanos Mayores
-ARCANOS = {
-    0: ("0", "EL LOCO", "THE FOOL", "Nuevos comienzos, salto de fe, espontaneidad."),
-    1: ("I", "EL MAGO", "THE MAGICIAN", "Poder personal, manifestación, habilidad y acción."),
-    2: ("II", "LA SACERDOTISA", "THE HIGH PRIESTESS", "Intuición, secretos revelados, sabiduría interior."),
-    3: ("III", "LA EMPERATRIZ", "THE EMPRESS", "Abundancia, fertilidad, creatividad y cuidado."),
-    4: ("IV", "EL EMPERADOR", "THE EMPEROR", "Estabilidad, autoridad, estructura y control."),
-    5: ("V", "EL SUMO SACERDOTE", "THE HIEROPHANT", "Tradición, consejo sabio, compromiso."),
-    6: ("VI", "LOS ENAMORADOS", "THE LOVERS", "Decisiones del corazón, unión, atracción mutua."),
-    7: ("VII", "EL CARRO", "THE CHARIOT", "Triunfo, avance rápido, determinación."),
-    8: ("VIII", "LA FUERZA", "STRENGTH", "Coraje, paciencia, dominio emocional y calma."),
-    9: ("IX", "EL ERMITAÑO", "THE HERMIT", "Introspección, búsqueda de respuestas, pausa."),
-    10: ("X", "LA RUEDA DE LA FORTUNA", "WHEEL OF FORTUNE", "Giro del destino, suerte inesperada, cambio."),
-    11: ("XI", "LA JUSTICIA", "JUSTICE", "Equilibrio, verdad, karma y decisiones justas."),
-    12: ("XII", "EL COLGADO", "THE HANGED MAN", "Nueva perspectiva, espera necesaria, soltar."),
-    13: ("XIII", "LA MUERTE", "DEATH", "Transformación profunda, cierre de ciclo, renacer."),
-    14: ("XIV", "LA TEMPLANZA", "TEMPERANCE", "Armonía, sanación, moderación y paciencia."),
-    15: ("XV", "EL DIABLO", "THE DEVIL", "Tentación, apego intenso, pasión o bloqueo."),
-    16: ("XVI", "LA TORRE", "THE TOWER", "Revelación repentina, cambio brusco que libera."),
-    17: ("XVII", "LA ESTRELLA", "THE STAR", "Esperanza, renovación, brillo y deseos cumplidos."),
-    18: ("XVIII", "LA LUNA", "THE MOON", "Emociones ocultas, sueños, ilusiones o dudas."),
-    19: ("XIX", "EL SOL", "THE SUN", "Éxito total, alegría, claridad y vitalidad."),
-    20: ("XX", "EL JUICIO", "JUDGEMENT", "Despertar, llamado importante, segunda oportunidad."),
-    21: ("XXI", "EL MUNDO", "THE WORLD", "Cierre exitoso, plenitud, viaje o meta lograda."),
-    22: ("XXII", "EL MAESTRO", "THE MASTER", "Destino cumplido, maestría espiritual.")
-}
-
-# ---------------------------------------------------------
-# CONEXIÓN A GOOGLE SHEETS Y GEMINI (USANDO st.secrets)
-# ---------------------------------------------------------
+# =========================================================
+# CONEXIÓN A SHEETS Y AUDIO TTS
+# =========================================================
 @st.cache_resource
 def conectar_sheets():
     try:
         scopes = ["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"]
         creds = Credentials.from_service_account_info(st.secrets["gcp_service_account"], scopes=scopes)
-        client = gspread.authorize(creds)
-        sheet_name = st.secrets.get("SHEET_NAME", "TikTokLiveQueue")
-        return client.open(sheet_name).sheet1
+        gc = gspread.authorize(creds)
+        return gc.open(st.secrets.get("SHEET_NAME", "TikTokLiveQueue")).sheet1
     except Exception:
         return None
 
-def generar_lectura_ia(usuario, pregunta, c1, c2):
-    """Genera una lectura mística corta usando Gemini API."""
-    api_key = st.secrets.get("GEMINI_API_KEY", "")
-    if not api_key:
-        return f"Hola {usuario}, las cartas {c1[1]} y {c2[1]} indican que viene claridad y movimiento positivo respecto a tu pregunta."
-    try:
-        client = genai.Client(api_key=api_key)
-        prompt = (
-            f"Eres una tarotista mística, cercana y directa en un TikTok Live. "
-            f"El usuario '{usuario}' pregunta: '{pregunta}'. "
-            f"Sus dos cartas son: {c1[1]} ({c1[3]}) y {c2[1]} ({c2[3]}). "
-            f"Dale una respuesta envolvente y clara en español de máximo 38 palabras, "
-            f"mencionando las cartas por su nombre y dirigiéndote a {usuario} por su nombre."
-        )
-        response = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=prompt,
-        )
-        return response.text.strip().replace('"', '')
-    except Exception:
-        return f"{usuario}, {c1[1]} junto a {c2[1]} revelan que pronto tendrás una señal muy clara sobre lo que preguntas. Confía en tu intuición."
-
-async def _texto_a_audio_base64(texto, voz="es-MX-DaliaNeural"):
-    communicate = edge_tts.Communicate(texto, voz, rate="+5%")
-    audio_bytes = b""
-    async for chunk in communicate.stream():
+async def _generar_voz(texto, voz="es-MX-JorgeNeural"):
+    comm = edge_tts.Communicate(texto, voz, rate="+12%", pitch="+4Hz")
+    data = b""
+    async for chunk in comm.stream():
         if chunk["type"] == "audio":
-            audio_bytes += chunk["data"]
-    return base64.b64encode(audio_bytes).decode("utf-8")
+            data += chunk["data"]
+    return base64.b64encode(data).decode("utf-8")
 
-def obtener_audio_b64(texto, voz):
+def narrar(texto):
     try:
-        return asyncio.run(_texto_a_audio_base64(texto, voz))
+        return asyncio.run(_generar_voz(texto))
     except Exception:
         return ""
 
-# ---------------------------------------------------------
-# BARRA LATERAL (CONTROLES DE TRANSMISIÓN Y MODO PRUEBA)
-# ---------------------------------------------------------
+# =========================================================
+# ESTADO DEL PARTIDO EN SESIÓN
+# =========================================================
+if "partido" not in st.session_state:
+    st.session_state.partido = {
+        "eq1": "REAL MADRID",
+        "eq2": "FC BARCELONA",
+        "goles1": 0,
+        "goles2": 0,
+        "balon_y": 50,        # 50 = mediocampo, 10 = arco EQ1, 90 = arco EQ2
+        "balon_x": 50,
+        "defensa1": False,
+        "defensa2": False,
+        "jugador": "@estadio_live",
+        "avatar": "https://api.dicebear.com/9.x/avataaars/svg?seed=Gol",
+        "evento": "¡Escribe !1 o !2 para elegir equipo y !pase o !tiro para jugar!",
+        "es_gol": False,
+        "audio_b64": "",
+        "minuto": 1
+    }
+
+p = st.session_state.partido
+
+# =========================================================
+# CONTROLES LATERALES (PERSONALIZAR EQUIPOS Y MODO PRUEBA)
+# =========================================================
 with st.sidebar:
-    st.header("🔮 Control del Oráculo")
-    modo_prueba = st.toggle("Modo Prueba (Sin Google Sheets)", value=True)
-    desplazamiento_y = st.slider("Ajuste Vertical (px)", -60, 120, 15, step=5)
-    voz_tts = st.selectbox("Voz del Avatar", ["es-MX-DaliaNeural", "es-ES-ElviraNeural", "es-CO-SalomeNeural", "es-VE-PaolaNeural"])
-    auto_refresh = st.toggle("Auto-leer cola de TikTok", value=False)
+    st.header("⚽ Configurar Partido")
+    p["eq1"] = st.text_input("Equipo Arriba (Local)", value=p["eq1"])
+    p["eq2"] = st.text_input("Equipo Abajo (Visitante)", value=p["eq2"])
+    modo_prueba = st.toggle("Modo Prueba Manual", value=True)
+    en_vivo = st.toggle("Conectar a Chat TikTok (Sheets)", value=False)
+    desplazamiento_y = st.slider("Ajuste Vertical (px)", -50, 100, 10)
+
+    if st.button("🔄 Reiniciar Marcador 0-0", use_container_width=True):
+        p.update({"goles1": 0, "goles2": 0, "balon_y": 50, "balon_x": 50, "minuto": 1, "es_gol": False, "audio_b64": ""})
+        st.rerun()
 
     st.divider()
-    st.subheader("Simular Pregunta en Vivo")
-    test_user = st.text_input("Usuario", value="@flopifloooo")
-    test_nombre = st.text_input("Nombre", value="flor")
-    test_pregunta = st.text_input("Pregunta", value="que pasara hoy con gabriel?")
-    col_c1, col_c2 = st.columns(2)
-    num_c1 = col_c1.number_input("Carta 1 (1-22)", 1, 22, 1)
-    num_c2 = col_c2.number_input("Carta 2 (1-22)", 1, 22, 8)
-    cola_simulada = st.number_input("Personas en fila", 0, 200, 40)
+    st.subheader("Simular Jugada de Espectador")
+    sim_user = st.text_input("Usuario", "@carlos_gol")
+    sim_eq = st.radio("Equipo", ["LOCAL", "VISITANTE"], horizontal=True)
+    col1, col2, col3 = st.columns(3)
+    btn_pase = col1.button("!pase")
+    btn_tiro = col2.button("!tiro")
+    btn_penal = col3.button("🌹 Penal")
 
-    ejecutar_test = st.button("✨ Lanzar Lectura Ahora", use_container_width=True, type="primary")
+# =========================================================
+# MOTOR DE REGLAS DEL PARTIDO
+# =========================================================
+def procesar_jugada(usuario, avatar, equipo, accion):
+    p["jugador"] = usuario
+    if avatar:
+        p["avatar"] = avatar
+    p["es_gol"] = False
+    p["audio_b64"] = ""
+    p["minuto"] = min(90, p["minuto"] + 1)
 
-# ---------------------------------------------------------
-# ESTADO DE LA SESIÓN Y PROCESAMIENTO DE COLA
-# ---------------------------------------------------------
-if "lectura_actual" not in st.session_state:
-    c1_init = ARCANOS[1]
-    c2_init = ARCANOS[8]
-    st.session_state.lectura_actual = {
-        "nombre": "flor",
-        "usuario": "@flopifloooo",
-        "avatar": "https://api.dicebear.com/9.x/avataaars/svg?seed=Flor&backgroundColor=b6e3f4",
-        "pregunta": "que pasara hoy con gabriel?",
-        "c1": c1_init,
-        "c2": c2_init,
-        "en_fila": 40,
-        "audio_b64": "",
-        "id_unico": "init"
-    }
+    # LOCAL ataca hacia abajo (de Y=10 hacia Y=90)
+    # VISITANTE ataca hacia arriba (de Y=90 hacia Y=10)
+    if accion == "DEFENSA":
+        if equipo == "LOCAL":
+            p["defensa1"] = True
+            p["evento"] = f"🛡️ ¡{usuario} activa muro defensivo para {p['eq1']}!"
+        else:
+            p["defensa2"] = True
+            p["evento"] = f"🛡️ ¡{usuario} activa muro defensivo para {p['eq2']}!"
+        p["balon_x"] = random.randint(25, 75)
 
-# Acción manual desde botón de prueba
-if ejecutar_test:
-    c1 = ARCANOS.get(num_c1, ARCANOS[1])
-    c2 = ARCANOS.get(num_c2, ARCANOS[8])
-    texto_respuesta = generar_lectura_ia(test_nombre, test_pregunta, c1, c2)
-    audio_b64 = obtener_audio_b64(texto_respuesta, voz_tts)
-    st.session_state.lectura_actual = {
-        "nombre": test_nombre,
-        "usuario": test_user if test_user.startswith("@") else f"@{test_user}",
-        "avatar": f"https://api.dicebear.com/9.x/avataaars/svg?seed={test_nombre}&backgroundColor=ffdfbf",
-        "pregunta": test_pregunta,
-        "c1": c1,
-        "c2": c2,
-        "en_fila": cola_simulada,
-        "audio_b64": audio_b64,
-        "id_unico": str(time.time())
-    }
+    elif accion == "PASE":
+        p["balon_x"] = random.randint(20, 80)
+        if equipo == "LOCAL":
+            p["balon_y"] = min(82, p["balon_y"] + 16)
+            p["evento"] = f"👟 Gran pase filtrado de {usuario} acercando a {p['eq1']} al área!"
+        else:
+            p["balon_y"] = max(18, p["balon_y"] - 16)
+            p["evento"] = f"👟 Gran pase filtrado de {usuario} acercando a {p['eq2']} al área!"
 
-# Lectura desde Google Sheets si el modo prueba está desactivado
-elif not modo_prueba and auto_refresh:
+    elif accion in ["TIRO", "PENAL", "GOLAZO_VIP"]:
+        prob_gol = 0.35
+        if accion == "PENAL":
+            prob_gol = 0.78
+        elif accion == "GOLAZO_VIP":
+            prob_gol = 0.95
+        elif equipo == "LOCAL" and p["balon_y"] >= 68:
+            prob_gol = 0.60
+        elif equipo == "VISITANTE" and p["balon_y"] <= 32:
+            prob_gol = 0.60
+
+        # Verificar bloqueo defensivo
+        if equipo == "LOCAL" and p["defensa2"] and accion == "TIRO":
+            p["defensa2"] = False
+            p["balon_y"] = 50
+            p["evento"] = f"🧤 ¡ATAJADÓN! La defensa de {p['eq2']} bloqueó el disparo de {usuario}!"
+            return
+        if equipo == "VISITANTE" and p["defensa1"] and accion == "TIRO":
+            p["defensa1"] = False
+            p["balon_y"] = 50
+            p["evento"] = f"🧤 ¡ATAJADÓN! La defensa de {p['eq1']} bloqueó el disparo de {usuario}!"
+            return
+
+        if random.random() <= prob_gol:
+            p["es_gol"] = True
+            p["balon_x"] = 50
+            if equipo == "LOCAL":
+                p["goles1"] += 1
+                p["balon_y"] = 93
+                nombre_eq = p["eq1"]
+            else:
+                p["goles2"] += 1
+                p["balon_y"] = 7
+                nombre_eq = p["eq2"]
+
+            texto_gol = f"¡GOOOOOL de {nombre_eq}! Lo anotó {usuario.replace('@', '')}. El marcador está {p['goles1']} a {p['goles2']}."
+            p["evento"] = f"⚽🔥 ¡GOOOOL DE {usuario} PARA {nombre_eq}!"
+            p["audio_b64"] = narrar(texto_gol)
+        else:
+            p["balon_y"] = 50
+            p["balon_x"] = random.randint(30, 70)
+            p["evento"] = f"😱 ¡UYYY! {usuario} remató desviado por encima del travesaño."
+
+# Ejecutar acciones de prueba manual
+if btn_pase:
+    procesar_jugada(sim_user, f"https://api.dicebear.com/9.x/avataaars/svg?seed={sim_user}", sim_eq, "PASE")
+elif btn_tiro:
+    procesar_jugada(sim_user, f"https://api.dicebear.com/9.x/avataaars/svg?seed={sim_user}", sim_eq, "TIRO")
+elif btn_penal:
+    procesar_jugada(sim_user, f"https://api.dicebear.com/9.x/avataaars/svg?seed={sim_user}", sim_eq, "PENAL")
+
+# Leer jugadas reales desde Google Sheets
+elif not modo_prueba and en_vivo:
     sheet = conectar_sheets()
     if sheet:
         try:
-            registros = sheet.get_all_records()
-            pendientes = [ (i + 2, r) for i, r in enumerate(registros) if str(r.get("estado", "")).lower() in ["pendiente", ""] ]
-            # Ordenar por prioridad (mayor primero)
-            pendientes.sort(key=lambda x: int(x[1].get("prioridad", 0) or 0), reverse=True)
+            filas = sheet.get_all_records()
+            pendientes = [(i + 2, r) for i, r in enumerate(filas) if str(r.get("estado", "")).lower() == "pendiente"]
             if pendientes:
-                fila_idx, item = pendientes[0]
-                u_nick = str(item.get("usuario", "@espectador"))
-                u_name = str(item.get("nombre", u_nick.replace("@", "")))
-                u_preg = str(item.get("pregunta", "¿Qué me depara el destino hoy?"))
-                u_avatar = str(item.get("avatar_url", "")) or f"https://api.dicebear.com/9.x/avataaars/svg?seed={u_name}"
-                n1 = int(item.get("carta1", 0) or random.randint(1, 22))
-                n2 = int(item.get("carta2", 0) or random.randint(1, 22))
-                if n1 == n2:
-                    n2 = (n1 % 22) + 1
-
-                c1 = ARCANOS.get(n1, ARCANOS[1])
-                c2 = ARCANOS.get(n2, ARCANOS[8])
-                texto_respuesta = generar_lectura_ia(u_name, u_preg, c1, c2)
-                audio_b64 = obtener_audio_b64(texto_respuesta, voz_tts)
-
-                # Marcar como leído en Sheets
+                idx, jugada = pendientes[0]
+                procesar_jugada(
+                    str(jugada.get("usuario", "@fan")),
+                    str(jugada.get("avatar_url", "")),
+                    str(jugada.get("equipo", "LOCAL")),
+                    str(jugada.get("accion", "PASE"))
+                )
                 col_estado = sheet.find("estado").col
-                sheet.update_cell(fila_idx, col_estado, "leido")
+                sheet.update_cell(idx, col_estado, "jugado")
+        except Exception:
+            pass
 
-                st.session_state.lectura_actual = {
-                    "nombre": u_name,
-                    "usuario": u_nick if u_nick.startswith("@") else f"@{u_nick}",
-                    "avatar": u_avatar,
-                    "pregunta": u_preg,
-                    "c1": c1,
-                    "c2": c2,
-                    "en_fila": max(0, len(pendientes) - 1),
-                    "audio_b64": audio_b64,
-                    "id_unico": f"{fila_idx}_{time.time()}"
-                }
-        except Exception as e:
-            st.sidebar.error(f"Error leyendo fila: {e}")
-
-datos = st.session_state.lectura_actual
-hora_actual = datetime.now().strftime("%I:%M %p").lower()
-
-# ---------------------------------------------------------
-# CSS GLOBAL DE STREAMLIT (FONDO MORADO Y CERO BORDES)
-# ---------------------------------------------------------
+# =========================================================
+# INTERFAZ VISUAL DEL ESTADIO (HTML/CSS)
+# =========================================================
 st.markdown(f"""
 <style>
-    /* Ocultar elementos nativos de Streamlit */
-    #MainMenu, header, footer, [data-testid="stToolbar"], [data-testid="stDecoration"] {{
-        display: none !important;
-    }}
-    .stApp {{
-        background: radial-gradient(circle at 50% 25%, #692b7c 0%, #3a154d 45%, #1c0829 100%) !important;
-        overflow: hidden !important;
-    }}
-    .block-container {{
-        padding-top: {desplazamiento_y}px !important;
-        padding-bottom: 0px !important;
-        padding-left: 0.5rem !important;
-        padding-right: 0.5rem !important;
-        max-width: 460px !important;
-    }}
-    iframe {{
-        border: none !important;
-        background: transparent !important;
-    }}
+    #MainMenu, header, footer, [data-testid="stToolbar"] {{ display: none !important; }}
+    .stApp {{ background: #0a141d !important; overflow: hidden !important; }}
+    .block-container {{ padding-top: {desplazamiento_y}px !important; max-width: 450px !important; }}
 </style>
 """, unsafe_allow_html=True)
 
-# ---------------------------------------------------------
-# COMPONENTE VISUAL INTERACTIVO (AVATAR + LIP-SYNC + TAROT)
-# ---------------------------------------------------------
-html_oraculo = f"""
+banner_gol = """
+<div class="gol-overlay">
+    <div class="gol-text">¡GOOOOOL!</div>
+</div>
+""" if p["es_gol"] else ""
+
+html_estadio = f"""
 <!DOCTYPE html>
-<html lang="es">
+<html>
 <head>
 <meta charset="UTF-8">
-<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Playfair+Display:ital,wght@0,600;1,600&family=Poppins:wght@400;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@700&family=Poppins:wght@500;700&display=swap" rel="stylesheet">
 <style>
-  * {{ box-sizing: border-box; margin: 0; padding: 0; user-select: none; }}
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   body {{
     background: transparent;
     font-family: 'Poppins', sans-serif;
-    color: #fff;
+    color: white;
     display: flex;
     flex-direction: column;
     align-items: center;
-    overflow: hidden;
-    position: relative;
   }}
-
-  /* Partículas místicas flotantes */
-  .sparkle {{
-    position: absolute;
-    width: 4px;
-    height: 4px;
-    background: rgba(255, 225, 160, 0.65);
-    border-radius: 50%;
-    box-shadow: 0 0 8px #ffd27d;
-    animation: floatUp 6s infinite ease-in-out;
-    pointer-events: none;
-  }}
-  @keyframes floatUp {{
-    0%, 100% {{ transform: translateY(0px) scale(1); opacity: 0.3; }}
-    50% {{ transform: translateY(-18px) scale(1.4); opacity: 0.9; }}
-  }}
-
-  /* Contenedor del Avatar Brujita */
-  .avatar-box {{
-    width: 225px;
-    height: 225px;
-    position: relative;
-    margin-top: 2px;
-    animation: idleFloat 3.4s ease-in-out infinite;
-    filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.45));
-  }}
-  @keyframes idleFloat {{
-    0%, 100% {{ transform: translateY(0px); }}
-    50% {{ transform: translateY(-6px); }}
-  }}
-
-  /* Píldoras de Fila y Hora */
-  .status-row {{
+  /* Marcador TV */
+  .scoreboard {{
+    width: 96%;
+    background: linear-gradient(90deg, #0d2b52 0%, #111827 50%, #6b1426 100%);
+    border: 1.5px solid rgba(255,255,255,0.2);
+    border-radius: 14px;
+    padding: 8px 14px;
     display: flex;
-    gap: 10px;
-    margin-top: -6px;
-    margin-bottom: 10px;
-    z-index: 5;
-  }}
-  .pill {{
-    background: rgba(28, 12, 42, 0.68);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    backdrop-filter: blur(8px);
-    padding: 4px 13px;
-    border-radius: 20px;
-    font-size: 12px;
-    font-weight: 600;
-    color: #f3e6ff;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.25);
-  }}
-  .pill span.icon {{
-    color: #d79eff;
-    font-size: 13px;
-  }}
-
-  /* Tarjeta de Lectura del Usuario */
-  .user-card {{
-    width: 94%;
-    max-width: 390px;
-    background: linear-gradient(135deg, rgba(42, 18, 62, 0.85) 0%, rgba(27, 10, 42, 0.9) 100%);
-    border: 1.5px solid rgba(235, 195, 130, 0.45);
-    border-radius: 50px;
-    padding: 8px 18px 8px 10px;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4), inset 0 0 15px rgba(212, 145, 255, 0.12);
-    margin-bottom: 14px;
-    position: relative;
-  }}
-  .user-avatar-ring {{
-    width: 64px;
-    height: 64px;
-    min-width: 64px;
-    border-radius: 50%;
-    padding: 2.5px;
-    background: linear-gradient(135deg, #ffe29a, #c77dff);
-    box-shadow: 0 0 12px rgba(255, 215, 130, 0.4);
-  }}
-  .user-avatar-ring img {{
-    width: 100%;
-    height: 100%;
-    border-radius: 50%;
-    object-fit: cover;
-    background: #2b123d;
-  }}
-  .user-info {{
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }}
-  .lectura-tag {{
-    font-family: 'Cinzel', serif;
-    font-size: 9px;
-    letter-spacing: 1.8px;
-    color: #e4c189;
-    font-weight: 700;
-    text-transform: uppercase;
-  }}
-  .user-display-name {{
-    font-family: 'Playfair Display', serif;
-    font-style: italic;
-    font-size: 19px;
-    font-weight: 700;
-    color: #ffffff;
-    line-height: 1.1;
-  }}
-  .user-handle {{
-    font-size: 11px;
-    color: #c7a9de;
-    margin-bottom: 3px;
-  }}
-  .user-question {{
-    font-family: 'Playfair Display', serif;
-    font-style: italic;
-    font-size: 14px;
-    color: #fff5e4;
-    line-height: 1.2;
-    word-wrap: break-word;
-  }}
-
-  /* Contenedor de las 2 Cartas de Tarot */
-  .cards-container {{
-    display: flex;
-    justify-content: center;
-    gap: 14px;
-    width: 94%;
-    max-width: 390px;
-  }}
-  .tarot-slot {{
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    width: 48%;
-    animation: cardReveal 0.7s cubic-bezier(0.22, 1, 0.36, 1);
-  }}
-  @keyframes cardReveal {{
-    0% {{ opacity: 0; transform: translateY(16px) scale(0.94); }}
-    100% {{ opacity: 1; transform: translateY(0) scale(1); }}
-  }}
-  .tarot-card {{
-    width: 100%;
-    aspect-ratio: 2 / 3.15;
-    background: linear-gradient(180deg, #e7c98b 0%, #d4af6a 100%);
-    border-radius: 10px;
-    padding: 7px;
-    box-shadow: 0 10px 25px rgba(0,0,0,0.55), 0 0 0 1.5px #8a6428;
-    display: flex;
-    flex-direction: column;
     justify-content: space-between;
-    color: #2f1d0e;
-    position: relative;
+    align-items: center;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.6);
+    margin-bottom: 8px;
   }}
-  .tarot-inner-border {{
-    border: 1.5px solid #593a16;
-    border-radius: 6px;
-    height: 100%;
+  .team-box {{
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
-    padding: 4px 6px;
-    background: radial-gradient(circle at 50% 45%, #f5e1b5 0%, #dfc082 100%);
-  }}
-  .card-numeral {{
-    font-family: 'Cinzel', serif;
-    font-size: 13px;
-    font-weight: 700;
-    text-align: center;
-    color: #3a230d;
-    border-bottom: 1px solid rgba(89, 58, 22, 0.4);
-    padding-bottom: 2px;
-  }}
-  .card-art {{
-    flex: 1;
-    display: flex;
     align-items: center;
-    justify-content: center;
-    padding: 4px;
+    width: 36%;
   }}
-  .card-en-title {{
-    font-family: 'Cinzel', serif;
-    font-size: 10px;
-    font-weight: 700;
-    text-align: center;
-    background: #f4e3be;
-    border: 1px solid #6b471d;
-    border-radius: 3px;
-    padding: 2px 3px;
-    color: #2b1808;
+  .team-name {{
+    font-family: 'Chakra Petch', sans-serif;
+    font-size: 13px;
     letter-spacing: 0.5px;
-  }}
-  .card-es-label {{
-    margin-top: 7px;
-    font-family: 'Cinzel', serif;
-    font-size: 12.5px;
-    font-weight: 700;
-    color: #f6e4bc;
-    letter-spacing: 1px;
-    text-shadow: 0 2px 6px rgba(0,0,0,0.8);
     text-align: center;
   }}
+  .score {{
+    font-family: 'Chakra Petch', sans-serif;
+    font-size: 28px;
+    font-weight: 700;
+    color: #ffd166;
+  }}
+  .min-badge {{
+    background: #10b981;
+    color: #06281e;
+    font-weight: 700;
+    font-size: 12px;
+    padding: 2px 8px;
+    border-radius: 8px;
+  }}
 
-  /* Botón discreto por si el navegador bloquea el autoplay inicial */
-  #btn-audio {{
-    margin-top: 8px;
-    background: rgba(255, 220, 150, 0.18);
-    border: 1px solid rgba(255, 220, 150, 0.4);
-    color: #ffe8b8;
-    font-size: 11px;
-    padding: 3px 10px;
+  /* Cancha Vertical */
+  .pitch {{
+    width: 92%;
+    height: 410px;
+    background: repeating-linear-gradient(
+      0deg,
+      #1b6e32 0px,
+      #1b6e32 41px,
+      #21823c 41px,
+      #21823c 82px
+    );
+    border: 3px solid rgba(255,255,255,0.85);
     border-radius: 12px;
-    cursor: pointer;
-    display: none;
+    position: relative;
+    overflow: hidden;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.7);
+  }}
+  /* Líneas de cancha */
+  .mid-line {{
+    position: absolute;
+    top: 50%;
+    width: 100%;
+    height: 2px;
+    background: rgba(255,255,255,0.7);
+  }}
+  .center-circle {{
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 84px;
+    height: 84px;
+    border: 2px solid rgba(255,255,255,0.7);
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+  }}
+  .area-top {{
+    position: absolute;
+    top: 0;
+    left: 22%;
+    width: 56%;
+    height: 58px;
+    border: 2px solid rgba(255,255,255,0.75);
+    border-top: none;
+  }}
+  .area-bottom {{
+    position: absolute;
+    bottom: 0;
+    left: 22%;
+    width: 56%;
+    height: 58px;
+    border: 2px solid rgba(255,255,255,0.75);
+    border-bottom: none;
+  }}
+
+  /* Jugador + Balón en movimiento */
+  .ball-carrier {{
+    position: absolute;
+    top: {p["balon_y"]}%;
+    left: {p["balon_x"]}%;
+    transform: translate(-50%, -50%);
+    transition: all 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    z-index: 10;
+  }}
+  .carrier-avatar {{
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    border: 2.5px solid #ffd166;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.7);
+    background: #1f2937;
+  }}
+  .ball-icon {{
+    font-size: 20px;
+    margin-top: -8px;
+    filter: drop-shadow(0 3px 4px rgba(0,0,0,0.8));
+  }}
+
+  /* Banner de narración y comandos */
+  .ticker {{
+    width: 96%;
+    margin-top: 8px;
+    background: rgba(17, 24, 39, 0.92);
+    border: 1px solid rgba(255, 209, 102, 0.4);
+    border-radius: 10px;
+    padding: 8px 12px;
+    text-align: center;
+    font-size: 13px;
+    font-weight: 600;
+    color: #fef3c7;
+  }}
+  .commands-bar {{
+    width: 96%;
+    margin-top: 6px;
+    display: flex;
+    justify-content: space-around;
+    font-size: 11px;
+    color: #9ca3af;
+    background: rgba(0,0,0,0.45);
+    padding: 5px;
+    border-radius: 8px;
+  }}
+  .commands-bar b {{ color: #34d399; }}
+
+  /* Animación de GOL */
+  .gol-overlay {{
+    position: absolute;
+    inset: 0;
+    background: rgba(0,0,0,0.45);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 20;
+    animation: pulseGol 0.8s ease-in-out infinite alternate;
+  }}
+  .gol-text {{
+    font-family: 'Chakra Petch', sans-serif;
+    font-size: 46px;
+    color: #ffd166;
+    text-shadow: 0 0 20px #f59e0b, 0 4px 10px #000;
+    transform: rotate(-6deg);
+  }}
+  @keyframes pulseGol {{
+    from {{ transform: scale(0.95); }}
+    to {{ transform: scale(1.08); }}
   }}
 </style>
 </head>
 <body>
 
-  <!-- Destellos de fondo -->
-  <div class="sparkle" style="top: 12%; left: 18%; animation-delay: 0s;"></div>
-  <div class="sparkle" style="top: 25%; right: 20%; animation-delay: 1.5s;"></div>
-  <div class="sparkle" style="top: 48%; left: 10%; animation-delay: 2.8s;"></div>
-  <div class="sparkle" style="top: 62%; right: 12%; animation-delay: 0.9s;"></div>
-
-  <!-- AVATAR PNGTUBER SVG CON SINCRONIZACIÓN DE BOCA -->
-  <div class="avatar-box">
-    <svg viewBox="0 0 240 240" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
-      <!-- Cabello trasero -->
-      <path d="M55 95 C45 145, 55 185, 75 195 L165 195 C185 185, 195 145, 185 95 Z" fill="#171226"/>
-      <!-- Sombrero de bruja base -->
-      <ellipse cx="120" cy="66" rx="76" ry="16" fill="#211836" stroke="#3c2a63" stroke-width="2"/>
-      <path d="M76 66 Q105 12 142 18 Q132 42 162 66 Z" fill="#211836"/>
-      <path d="M82 61 Q120 69 158 61" stroke="#8a4fff" stroke-width="5" fill="none" stroke-linecap="round"/>
-
-      <!-- Vestido / Capa morada -->
-      <path d="M62 198 C65 162, 85 152, 120 152 C155 152, 175 162, 178 198 Q166 210 154 198 Q142 210 130 198 Q120 210 110 198 Q98 210 86 198 Q74 210 62 198 Z" fill="#6b2fa0"/>
-      <!-- Botones dorados -->
-      <circle cx="98" cy="177" r="7" fill="#f7c873"/>
-      <circle cx="142" cy="177" r="7" fill="#f7c873"/>
-
-      <!-- Rostro -->
-      <rect x="74" y="64" width="92" height="92" rx="44" fill="#ffe0c8"/>
-      <!-- Flequillo -->
-      <path d="M72 96 C72 60, 168 60, 168 96 C152 74, 134 72, 120 78 C106 72, 88 74, 72 96 Z" fill="#171226"/>
-
-      <!-- Cejas -->
-      <path d="M89 92 Q98 87 107 92" stroke="#171226" stroke-width="3.5" fill="none" stroke-linecap="round"/>
-      <path d="M133 92 Q142 87 151 92" stroke="#171226" stroke-width="3.5" fill="none" stroke-linecap="round"/>
-
-      <!-- Ojos -->
-      <g id="ojos-abiertos">
-        <ellipse cx="98" cy="108" rx="9.5" ry="11" fill="#1c162e"/>
-        <circle cx="95" cy="104" r="3.5" fill="#ffffff"/>
-        <ellipse cx="142" cy="108" rx="9.5" ry="11" fill="#1c162e"/>
-        <circle cx="139" cy="104" r="3.5" fill="#ffffff"/>
-      </g>
-      <g id="ojos-cerrados" style="display:none;">
-        <path d="M88 109 Q98 115 108 109" stroke="#1c162e" stroke-width="3.5" fill="none" stroke-linecap="round"/>
-        <path d="M132 109 Q142 115 152 109" stroke="#1c162e" stroke-width="3.5" fill="none" stroke-linecap="round"/>
-      </g>
-
-      <!-- Rubor -->
-      <ellipse cx="85" cy="122" rx="7" ry="4" fill="#ff9ebb" opacity="0.55"/>
-      <ellipse cx="155" cy="122" rx="7" ry="4" fill="#ff9ebb" opacity="0.55"/>
-
-      <!-- Boca Cerrada / Sonrisa suave -->
-      <path id="boca-cerrada" d="M112 132 Q120 138 128 132" stroke="#63263a" stroke-width="3.2" fill="none" stroke-linecap="round"/>
-
-      <!-- Boca Abierta (Para cuando habla) -->
-      <g id="boca-abierta" style="display:none;">
-        <ellipse cx="120" cy="134" rx="9.5" ry="8" fill="#63263a"/>
-        <path d="M113 137 Q120 133 127 137 Q123 141 117 141 Z" fill="#ff758f"/>
-      </g>
-    </svg>
-  </div>
-
-  <!-- FILA Y HORA -->
-  <div class="status-row">
-    <div class="pill"><span class="icon">⏳</span> {datos["en_fila"]} en la fila</div>
-    <div class="pill"><span class="icon">🕒</span> {hora_actual}</div>
-  </div>
-
-  <!-- TARJETA DEL USUARIO ACTIVO -->
-  <div class="user-card">
-    <div class="user-avatar-ring">
-      <img src="{datos['avatar']}" alt="avatar"/>
+  <div class="scoreboard">
+    <div class="team-box">
+      <div class="team-name">🔵 {p["eq1"]}</div>
+      <div class="score">{p["goles1"]}</div>
     </div>
-    <div class="user-info">
-      <div class="lectura-tag">SU LECTURA</div>
-      <div class="user-display-name">{datos['nombre']}</div>
-      <div class="user-handle">{datos['usuario']}</div>
-      <div class="user-question">{datos['pregunta']}</div>
+    <div class="min-badge">{p["minuto"]}'</div>
+    <div class="team-box">
+      <div class="team-name">🔴 {p["eq2"]}</div>
+      <div class="score">{p["goles2"]}</div>
     </div>
   </div>
 
-  <!-- LAS DOS CARTAS DE TAROT -->
-  <div class="cards-container">
-    <!-- CARTA 1 -->
-    <div class="tarot-slot">
-      <div class="tarot-card">
-        <div class="tarot-inner-border">
-          <div class="card-numeral">{datos['c1'][0]}</div>
-          <div class="card-art">
-            <svg viewBox="0 0 100 130" width="92%" height="92%">
-              <circle cx="50" cy="24" r="10" fill="none" stroke="#593a16" stroke-width="2"/>
-              <path d="M40 24 Q45 19 50 24 T60 24" fill="none" stroke="#593a16" stroke-width="1.8"/>
-              <circle cx="50" cy="52" r="12" fill="#e6b86a" stroke="#593a16" stroke-width="2"/>
-              <path d="M32 98 L40 66 L60 66 L68 98 Z" fill="#b85d43" stroke="#593a16" stroke-width="2"/>
-              <line x1="26" y1="36" x2="26" y2="75" stroke="#593a16" stroke-width="3" stroke-linecap="round"/>
-              <circle cx="26" cy="33" r="3" fill="#fff3c4" stroke="#593a16" stroke-width="1.5"/>
-              <rect x="20" y="98" width="60" height="22" rx="2" fill="#cfa255" stroke="#593a16" stroke-width="2"/>
-            </svg>
-          </div>
-          <div class="card-en-title">{datos['c1'][2]}</div>
-        </div>
-      </div>
-      <div class="card-es-label">{datos['c1'][1]}</div>
-    </div>
+  <div class="pitch">
+    <div class="mid-line"></div>
+    <div class="center-circle"></div>
+    <div class="area-top"></div>
+    <div class="area-bottom"></div>
 
-    <!-- CARTA 2 -->
-    <div class="tarot-slot" style="animation-delay: 0.15s;">
-      <div class="tarot-card">
-        <div class="tarot-inner-border">
-          <div class="card-numeral">{datos['c2'][0]}</div>
-          <div class="card-art">
-            <svg viewBox="0 0 100 130" width="92%" height="92%">
-              <circle cx="78" cy="26" r="11" fill="#f7d57c" stroke="#593a16" stroke-width="1.8"/>
-              <path d="M35 20 Q42 15 49 20 T63 20" fill="none" stroke="#593a16" stroke-width="1.8"/>
-              <circle cx="42" cy="48" r="11" fill="#f3d6a4" stroke="#593a16" stroke-width="2"/>
-              <path d="M26 112 L33 62 L52 62 L58 112 Z" fill="#f7eed7" stroke="#593a16" stroke-width="2"/>
-              <circle cx="66" cy="84" r="15" fill="#d48c46" stroke="#593a16" stroke-width="2"/>
-              <circle cx="66" cy="82" r="9" fill="#e5a663" stroke="#593a16" stroke-width="1.5"/>
-            </svg>
-          </div>
-          <div class="card-en-title">{datos['c2'][2]}</div>
-        </div>
-      </div>
-      <div class="card-es-label">{datos['c2'][1]}</div>
+    <div class="ball-carrier">
+      <img class="carrier-avatar" src="{p['avatar']}" />
+      <div class="ball-icon">⚽</div>
     </div>
+    {banner_gol}
   </div>
 
-  <button id="btn-audio" onclick="reproducirManual()">🔊 Activar Voz del Oráculo</button>
-  <audio id="voz-oraculo" preload="auto"></audio>
+  <div class="ticker">{p["evento"]}</div>
 
-<script>
-  // Parpadeo natural cada 3.8 segundos
-  setInterval(() => {{
-    const abiertos = document.getElementById('ojos-abiertos');
-    const cerrados = document.getElementById('ojos-cerrados');
-    if (abiertos && cerrados) {{
-      abiertos.style.display = 'none';
-      cerrados.style.display = 'block';
-      setTimeout(() => {{
-        abiertos.style.display = 'block';
-        cerrados.style.display = 'none';
-      }}, 140);
+  <div class="commands-bar">
+    <span><b>!1 / !2</b> Equipo</span>
+    <span><b>!pase</b> Avanzar</span>
+    <span><b>!tiro</b> Rematar</span>
+    <span><b>!defensa</b> Bloquear</span>
+    <span><b>🌹</b> Penal</span>
+  </div>
+
+  <audio id="narrador" autoplay></audio>
+  <script>
+    const b64 = "{p['audio_b64']}";
+    if (b64 && b64.length > 20) {{
+      const a = document.getElementById("narrador");
+      a.src = "data:audio/mp3;base64," + b64;
+      a.play().catch(() => {{}});
     }}
-  }}, 3800);
-
-  // Sincronización labial con Web Audio API
-  const audioB64 = "{datos['audio_b64']}";
-  const audioEl = document.getElementById('voz-oraculo');
-  const bocaCerrada = document.getElementById('boca-cerrada');
-  const bocaAbierta = document.getElementById('boca-abierta');
-  const btnAudio = document.getElementById('btn-audio');
-
-  let audioCtx, analyser, source, dataArray;
-
-  function iniciarLipSync() {{
-    if (!audioCtx) {{
-      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 256;
-      source = audioCtx.createMediaElementSource(audioEl);
-      source.connect(analyser);
-      analyser.connect(audioCtx.destination);
-      dataArray = new Uint8Array(analyser.frequencyBinCount);
-    }}
-    if (audioCtx.state === 'suspended') {{
-      audioCtx.resume();
-    }}
-    animarBoca();
-  }}
-
-  function animarBoca() {{
-    if (audioEl.paused || audioEl.ended) {{
-      bocaCerrada.style.display = 'block';
-      bocaAbierta.style.display = 'none';
-      return;
-    }}
-    analyser.getByteFrequencyData(dataArray);
-    let suma = 0;
-    for (let i = 0; i < 32; i++) suma += dataArray[i];
-    const promedio = suma / 32;
-
-    if (promedio > 18) {{
-      bocaCerrada.style.display = 'none';
-      bocaAbierta.style.display = 'block';
-    }} else {{
-      bocaCerrada.style.display = 'block';
-      bocaAbierta.style.display = 'none';
-    }}
-    requestAnimationFrame(animarBoca);
-  }}
-
-  function reproducirManual() {{
-    btnAudio.style.display = 'none';
-    iniciarLipSync();
-    audioEl.play();
-  }}
-
-  if (audioB64 && audioB64.length > 20) {{
-    audioEl.src = "data:audio/mp3;base64," + audioB64;
-    audioEl.onplay = () => iniciarLipSync();
-    audioEl.onended = () => {{
-      bocaCerrada.style.display = 'block';
-      bocaAbierta.style.display = 'none';
-    }};
-    audioEl.play().catch(() => {{
-      btnAudio.style.display = 'inline-block';
-    }});
-  }}
-</script>
+  </script>
 </body>
 </html>
 """
 
-components.html(html_oraculo, height=690, scrolling=False)
+components.html(html_estadio, height=585, scrolling=False)
 
-# Si está leyendo en vivo desde Google Sheets, refrescar cada 8 segundos
-if not modo_prueba and auto_refresh:
-    time.sleep(8)
+if not modo_prueba and en_vivo:
+    time.sleep(3.5)
     st.rerun()

@@ -1,315 +1,559 @@
-import streamlit as st
-import gspread
-from oauth2client.service_account import ServiceAccountCredentials
+import json
 import time
-import asyncio
-import edge_tts
-import base64
-from google import genai
+import streamlit as st
+import streamlit.components.v1 as components
+import gspread
+from google.oauth2.service_account import Credentials
 
-# --- CONFIGURACIÓN DE PÁGINA (FORMATO VERTICAL LIVE) ---
-st.set_page_config(page_title="Tribunal del Chat", page_icon="⚖️", layout="centered")
+# --- CONFIGURACIÓN DE PÁGINA ---
+st.set_page_config(
+    page_title="Live Beat Studio - TikTok",
+    page_icon="🎹",
+    layout="wide",
+    initial_sidebar_state="collapsed"
+)
 
-# --- ESTILOS CSS (TEMA CORTE SUPREMA OSCURO + BARRA DE VEREDICTO) ---
+# --- ESTILO OSCURO VERTICAL (IDEAL PARA TIKTOK LIVE) ---
 st.markdown("""
-    <style>
+<style>
     .stApp {
-        background: radial-gradient(circle at top, #2b1d0e 0%, #0f0a06 100%);
-        color: #f5e6d3;
-        font-family: 'Georgia', serif;
+        background: linear-gradient(180deg, #090910 0%, #111122 50%, #090910 100%);
+        color: #FFFFFF;
     }
-    .titulo-corte {
+    .header-box {
         text-align: center;
-        color: #d4af37;
+        padding: 10px 0 5px 0;
+        border-bottom: 1px solid #2a2a4a;
+        margin-bottom: 10px;
+    }
+    .header-title {
         font-size: 28px;
-        font-weight: bold;
-        text-transform: uppercase;
+        font-weight: 800;
         letter-spacing: 2px;
-        text-shadow: 0px 2px 10px rgba(212, 175, 55, 0.5);
-        margin-bottom: 5px;
+        background: linear-gradient(90deg, #00f2fe, #ff007f, #f7b731);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        margin: 0;
     }
-    .tarjeta-acusado {
-        background: rgba(35, 23, 14, 0.9);
-        border: 2px solid #d4af37;
-        border-radius: 18px;
-        padding: 18px;
-        text-align: center;
-        box-shadow: 0 8px 25px rgba(0,0,0,0.8);
-        margin-bottom: 15px;
-    }
-    .foto-perfil {
-        width: 90px;
-        height: 90px;
-        border-radius: 50%;
-        border: 3px solid #d4af37;
-        object-fit: cover;
-        margin-bottom: 8px;
-    }
-    .nombre-acusado {
-        font-size: 20px;
-        font-weight: bold;
-        color: #ffd700;
-        margin-bottom: 10px;
-    }
-    .pergamino-confesion {
-        background: #f4e4bc;
-        color: #2c1e16;
-        padding: 15px;
-        border-radius: 10px;
-        font-size: 18px;
-        font-style: italic;
-        font-weight: bold;
-        border-left: 6px solid #8b0000;
-        box-shadow: inset 0 0 10px rgba(0,0,0,0.2);
-    }
-    .barra-contenedor {
-        width: 100%;
-        height: 38px;
-        background-color: #222;
-        border-radius: 20px;
-        overflow: hidden;
-        display: flex;
-        border: 2px solid #d4af37;
-        margin: 12px 0;
-        font-family: sans-serif;
-        font-weight: bold;
-        font-size: 15px;
-    }
-    .barra-culpable {
-        background: linear-gradient(90deg, #8b0000, #ff2a2a);
-        color: white;
-        display: flex;
-        align-items: center;
-        justify-content: flex-start;
-        padding-left: 12px;
-        transition: width 0.5s ease-in-out;
-    }
-    .barra-inocente {
-        background: linear-gradient(90deg, #00b050, #006400);
-        color: white;
-        display: flex;
-        align-items: center;
-        justify-content: flex-end;
-        padding-right: 12px;
-        transition: width 0.5s ease-in-out;
-    }
-    .reloj-box {
-        text-align: center;
-        font-size: 32px;
-        font-weight: bold;
-        color: #ff4b4b;
-        background: rgba(0,0,0,0.6);
-        border-radius: 12px;
-        padding: 5px;
-        border: 1px solid #555;
-        margin-bottom: 10px;
-    }
-    .sentencia-box {
-        background: linear-gradient(135deg, #3a0ca3 0%, #7209b7 100%);
-        border: 2px solid #f72585;
-        border-radius: 15px;
-        padding: 15px;
-        color: white;
-        font-size: 17px;
-        text-align: center;
-        margin-top: 10px;
-        box-shadow: 0 0 20px rgba(247, 37, 133, 0.5);
-    }
-    .guia-regalos {
-        background: rgba(0,0,0,0.65);
-        border: 1px dashed #d4af37;
-        border-radius: 12px;
-        padding: 10px;
+    .sub-info {
         font-size: 13px;
-        text-align: center;
-        color: #e0d0b8;
-        margin-top: 12px;
+        color: #a0a0c0;
+        margin-top: 4px;
     }
-    </style>
+    .badge-genre {
+        display: inline-block;
+        padding: 4px 12px;
+        border-radius: 20px;
+        font-size: 12px;
+        font-weight: 700;
+        background: #ff007f33;
+        border: 1px solid #ff007f;
+        color: #ff66b2;
+        margin-top: 6px;
+    }
+    .last-event {
+        background: #1a1a2e;
+        border: 1px solid #30305a;
+        border-left: 4px solid #00f2fe;
+        border-radius: 10px;
+        padding: 10px 14px;
+        margin: 10px 0;
+        font-size: 14px;
+    }
+</style>
 """, unsafe_allow_html=True)
 
-# --- CONEXIÓN A GOOGLE SHEETS (CON CACHÉ PARA EVITAR ERROR 429) ---
+# --- ESTADO DE SESIÓN ---
+if "genero" not in st.session_state:
+    st.session_state.genero = "dembow"
+if "bpm" not in st.session_state:
+    st.session_state.bpm = 115
+if "ultimo_evento" not in st.session_state:
+    st.session_state.ultimo_evento = "Esperando regalos del chat..."
+if "cola_disparos" not in st.session_state:
+    st.session_state.cola_disparos = []
+if "historial" not in st.session_state:
+    st.session_state.historial = []
+
+# Mapeo de regalos de TikTok a pistas de la caja de ritmos
+MAPA_REGALOS = {
+    "rosa": ("kick", "Rosa -> Bombo / Kick"),
+    "rose": ("kick", "Rose -> Bombo / Kick"),
+    "corazon": ("snare", "Corazón -> Caja / Snare"),
+    "heart": ("snare", "Heart -> Caja / Snare"),
+    "pesa": ("hihat", "Pesa -> Hi-Hat / Campana"),
+    "weights": ("hihat", "Weights -> Hi-Hat / Campana"),
+    "gorra": ("bass", "Gorra -> Bajo / Tumbao"),
+    "cap": ("bass", "Cap -> Bajo / Tumbao"),
+    "helado": ("melody", "Helado -> Melodía (Acordeón / Trompeta)"),
+    "ice cream": ("melody", "Ice Cream -> Melodía"),
+    "galaxia": ("drop", "Galaxia -> DROP + Cambio de Ritmo"),
+    "galaxy": ("drop", "Galaxy -> DROP + Cambio de Ritmo"),
+}
+
+# --- CONEXIÓN A GOOGLE SHEETS ---
 @st.cache_resource
 def conectar_sheets():
-    scope = ["https://spreadsheets.google.com/feeds", "https://www.googleapis.com/auth/drive"]
-    creds_dict = dict(st.secrets["gcp_service_account"])
-    creds = ServiceAccountCredentials.from_json_keyfile_dict(creds_dict, scope)
-    client = gspread.authorize(creds)
-    # Usa tu SHEET_ID desde st.secrets para evitar SpreadsheetNotFound
-    sheet = client.open_by_key(st.secrets["SHEET_ID"])
-    return sheet
-
-# --- FUNCIÓN PARA GENERAR VOZ DEL JUEZ (EDGE TTS) ---
-async def generar_audio_juez(texto, archivo="sentencia.mp3"):
-    # Voz grave autoritaria en español
-    communicate = edge_tts.Communicate(texto, "es-VE-SebastianNeural", rate="+5%", pitch="-5Hz")
-    await communicate.save(archivo)
-
-def reproducir_audio_oculto(archivo):
-    with open(archivo, "rb") as f:
-        data = f.read()
-        b64 = base64.b64encode(data).decode()
-        md = f"""
-            <audio autoplay="true">
-            <source src="data:audio/mp3;base64,{b64}" type="audio/mp3">
-            </audio>
-            """
-        st.markdown(md, unsafe_allow_html=True)
-
-# --- GENERAR VEREDICTO CON GEMINI ---
-def dictar_sentencia_ia(usuario, confesion, veredicto):
     try:
-        client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
-        prompt = (
-            f"Eres el Juez Supremo de un tribunal viral de TikTok Live. Eres sarcástico, dramático y divertido. "
-            f"El acusado @{usuario} confesó: '{confesion}'. "
-            f"El jurado del chat lo declaró: {veredicto}. "
-            f"Dicta una sentencia muy corta (máximo 35 palabras) en español, graciosa y contundente para leerla en voz alta."
-        )
-        response = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=prompt
-        )
-        return response.text.strip()
-    except Exception as e:
-        return f"¡Orden en la sala! El jurado ha hablado: @{usuario} es {veredicto}. ¡Que se cumpla la ley del chat!"
-
-# --- CONTROLES EN SIDEBAR (PARA PROBAR SIN TIKTOK O PASAR DE CASO) ---
-with st.sidebar:
-    st.header("⚖️ Control del Juez")
-    if st.button("⏭️ Siguiente Caso de la Cola", use_container_width=True):
-        sheet = conectar_sheets()
-        hoja_casos = sheet.worksheet("Casos")
-        hoja_actual = sheet.worksheet("Juicio_Actual")
-        registros = hoja_casos.get_all_records()
-        
-        # Priorizar VIPs pendientes primero, luego pendientes normales
-        pendientes = [ (i+2, r) for i, r in enumerate(registros) if str(r.get("Estado")).lower() == "pendiente" ]
-        pendientes.sort(key=lambda x: 0 if str(x[1].get("Es_VIP")).upper() == "SI" else 1)
-        
-        if pendientes:
-            fila_idx, caso = pendientes[0]
-            tiempo_fin = int(time.time()) + 60  # 60 segundos de juicio
-            hoja_actual.update("A2:H2", [[
-                caso["ID"], caso["Usuario"], caso["Foto"], caso["Confesion"], 0, 0, tiempo_fin, ""
-            ]])
-            hoja_casos.update_cell(fila_idx, 5, "en_juicio")
-            st.session_state["audio_reproducido"] = False
-            st.rerun()
+        scopes = [
+            "https://www.googleapis.com/auth/spreadsheets",
+            "https://www.googleapis.com/auth/drive",
+        ]
+        # Soporta tus secrets.toml habituales
+        if "gcp_service_account" in st.secrets:
+            creds_dict = dict(st.secrets["gcp_service_account"])
+        elif "GOOGLE_CREDENTIALS" in st.secrets:
+            creds_dict = json.loads(st.secrets["GOOGLE_CREDENTIALS"])
         else:
-            st.warning("No hay confesiones pendientes en la fila.")
+            return None
+
+        creds = Credentials.from_service_account_info(creds_dict, scopes=scopes)
+        client = gspread.authorize(creds)
+
+        # Nombre de la hoja (ajústalo en secrets.toml si usas otro)
+        sheet_name = st.secrets.get("BEATS_SHEET_NAME", "TikTokLiveQueue")
+        spreadsheet = client.open(sheet_name)
+        try:
+            return spreadsheet.worksheet("Beats_Queue")
+        except gspread.WorksheetNotFound:
+            return spreadsheet.sheet1
+    except Exception:
+        return None
+
+
+def leer_regalos_sheets(ws):
+    """Lee filas pendientes (procesado != 'SI') y las marca como procesadas."""
+    if ws is None:
+        return []
+    nuevos = []
+    try:
+        rows = ws.get_all_values()
+        if len(rows) <= 1:
+            return []
+        headers = [h.strip().lower() for h in rows[0]]
+        idx_user = headers.index("usuario") if "usuario" in headers else 0
+        idx_gift = headers.index("regalo") if "regalo" in headers else 1
+        idx_genre = headers.index("genero") if "genero" in headers else None
+        idx_proc = headers.index("procesado") if "procesado" in headers else 3
+
+        for i in range(1, len(rows)):
+            row = rows[i]
+            estado = row[idx_proc].strip().upper() if idx_proc < len(row) else ""
+            if estado != "SI":
+                usuario = row[idx_user].strip() if idx_user < len(row) else "Anónimo"
+                regalo = row[idx_gift].strip().lower() if idx_gift < len(row) else "rosa"
+                genero_req = (
+                    row[idx_genre].strip().lower()
+                    if (idx_genre is not None and idx_genre < len(row))
+                    else ""
+                )
+                nuevos.append((usuario, regalo, genero_req))
+                # Marca como procesado en Sheets (columna idx_proc + 1)
+                ws.update_cell(i + 1, idx_proc + 1, "SI")
+                if len(nuevos) >= 5:
+                    break
+    except Exception:
+        pass
+    return nuevos
+
+
+def registrar_disparo(usuario, regalo, genero_req=""):
+    if genero_req in ("dembow", "salsa", "vallenato"):
+        st.session_state.genero = genero_req
+
+    pista, desc = MAPA_REGALOS.get(regalo, ("kick", f"{regalo} -> Beat"))
+
+    if pista == "drop":
+        orden = ["dembow", "salsa", "vallenato"]
+        idx = orden.index(st.session_state.genero)
+        st.session_state.genero = orden[(idx + 1) % len(orden)]
+        st.session_state.bpm = {"dembow": 115, "salsa": 100, "vallenato": 96}[
+            st.session_state.genero
+        ]
+
+    st.session_state.cola_disparos.append(pista)
+    msg = f"<b>@{usuario}</b> envió <b>{desc}</b>"
+    st.session_state.ultimo_evento = msg
+    st.session_state.historial.insert(0, msg)
+    st.session_state.historial = st.session_state.historial[:6]
+
+
+# --- BARRA LATERAL (PRUEBAS Y CONTROL) ---
+with st.sidebar:
+    st.header("🎛️ Control del Live")
+    st.session_state.genero = st.selectbox(
+        "Género activo",
+        ["dembow", "salsa", "vallenato"],
+        index=["dembow", "salsa", "vallenato"].index(st.session_state.genero),
+    )
+    st.session_state.bpm = st.slider("Tempo (BPM)", 80, 140, st.session_state.bpm)
+    auto_refresh = st.checkbox("Escuchar Google Sheets (Auto)", value=True)
+    intervalo = st.slider("Intervalo lectura (seg)", 2, 10, 3)
 
     st.divider()
-    st.subheader("🧪 Modo Prueba (Sin Sheets)")
-    if st.button("Cargar Caso de Prueba", use_container_width=True):
-        st.session_state["demo_mode"] = True
-        st.session_state["demo_fin"] = int(time.time()) + 25
-        st.session_state["demo_culpable"] = 45
-        st.session_state["demo_inocente"] = 55
-        st.session_state["demo_sentencia"] = ""
-        st.session_state["audio_reproducido"] = False
+    st.subheader("🧪 Botones de prueba (Sin Sheets)")
+    c1, c2 = st.columns(2)
+    if c1.button("🌹 Rosa (Kick)"):
+        registrar_disparo("Prueba", "rosa")
+    if c2.button("❤️ Corazón (Snare)"):
+        registrar_disparo("Prueba", "corazon")
+    if c1.button("🏋️ Pesa (Hi-Hat)"):
+        registrar_disparo("Prueba", "pesa")
+    if c2.button("🧢 Gorra (Bajo)"):
+        registrar_disparo("Prueba", "gorra")
+    if c1.button("🍦 Helado (Melodía)"):
+        registrar_disparo("Prueba", "helado")
+    if c2.button("🌌 Galaxia (DROP)"):
+        registrar_disparo("Prueba", "galaxia")
+
+# --- LECTURA DESDE GOOGLE SHEETS ---
+ws = conectar_sheets()
+if auto_refresh and ws is not None:
+    regalos = leer_regalos_sheets(ws)
+    for u, r, g in regalos:
+        registrar_disparo(u, r, g)
 
 # --- INTERFAZ PRINCIPAL ---
-st.markdown('<div class="titulo-corte">⚖️ TRIBUNAL DEL CHAT ⚖️</div>', unsafe_allow_html=True)
-
-# Obtener datos (Modo Demo o Google Sheets)
-if st.session_state.get("demo_mode"):
-    usuario = "carlos_99"
-    foto = "https://cdn-icons-png.flaticon.com/512/149/149071.png"
-    confesion = "Le dije a mi novia que iba a jugar fútbol con mis amigos, pero me fui a comer tacos con mi ex."
-    v_culpable = st.session_state["demo_culpable"]
-    v_inocente = st.session_state["demo_inocente"]
-    tiempo_fin = st.session_state["demo_fin"]
-    sentencia = st.session_state["demo_sentencia"]
-else:
-    try:
-        sheet = conectar_sheets()
-        hoja_actual = sheet.worksheet("Juicio_Actual")
-        datos = hoja_actual.row_values(2)
-        if len(datos) < 7:
-            st.info("Esperando el primer caso... Escribe **!confieso [tu historia]** en el chat.")
-            st.stop()
-        id_caso, usuario, foto, confesion = datos[0], datos[1], datos[2], datos[3]
-        v_culpable = int(datos[4]) if datos[4] else 0
-        v_inocente = int(datos[5]) if datos[5] else 0
-        tiempo_fin = int(datos[6]) if datos[6] else 0
-        sentencia = datos[7] if len(datos) > 7 else ""
-    except Exception as e:
-        st.error(f"Error conectando con la Corte (Sheets): {e}")
-        st.stop()
-
-# Calcular tiempo restante y porcentajes
-restante = max(0, tiempo_fin - int(time.time()))
-total_votos = v_culpable + v_inocente
-if total_votos == 0:
-    pct_culpable, pct_inocente = 50, 50
-else:
-    pct_culpable = round((v_culpable / total_votos) * 100)
-    pct_inocente = 100 - pct_culpable
-
-# 1. RELOJ
-if restante > 0:
-    st.markdown(f'<div class="reloj-box">⏳ 00:{restante:02d}</div>', unsafe_allow_html=True)
-else:
-    st.markdown('<div class="reloj-box" style="color:#ffd700;">🔨 ¡TIEMPO AGOTADO!</div>', unsafe_allow_html=True)
-
-# 2. TARJETA DEL ACUSADO
-foto_url = foto if foto.startswith("http") else "https://cdn-icons-png.flaticon.com/512/149/149071.png"
 st.markdown(f"""
-    <div class="tarjeta-acusado">
-        <img src="{foto_url}" class="foto-perfil">
-        <div class="nombre-acusado">ACUSADO: @{usuario}</div>
-        <div class="pergamino-confesion">"{confesion}"</div>
-    </div>
+<div class="header-box">
+    <p class="header-title">🎹 BEAT STUDIO EN VIVO</p>
+    <p class="sub-info">Envía un regalo y activa un instrumento en la pista</p>
+    <span class="badge-genre">GÉNERO: {st.session_state.genero.upper()} • {st.session_state.bpm} BPM</span>
+</div>
 """, unsafe_allow_html=True)
 
-# 3. BARRA DE VEREDICTO EN VIVO
-st.markdown(f"""
-    <div class="barra-contenedor">
-        <div class="barra-culpable" style="width: {max(15, pct_culpable)}%;">
-            🔴 CULPABLE {pct_culpable}% ({v_culpable})
-        </div>
-        <div class="barra-inocente" style="width: {max(15, pct_inocente)}%;">
-            ({v_inocente}) {pct_inocente}% INOCENTE 🟢
-        </div>
-    </div>
-""", unsafe_allow_html=True)
+st.markdown(
+    f'<div class="last-event">⚡ {st.session_state.ultimo_evento}</div>',
+    unsafe_allow_html=True,
+)
 
-# 4. LÓGICA DE SENTENCIA AL LLEGAR A CERO
-if restante == 0:
-    veredicto_final = "CULPABLE" if v_culpable >= v_inocente else "INOCENTE"
-    
-    if not sentencia:
-        with st.spinner("⚖️ El Juez Supremo está redactando la sentencia..."):
-            sentencia = dictar_sentencia_ia(usuario, confesion, veredicto_final)
-            if st.session_state.get("demo_mode"):
-                st.session_state["demo_sentencia"] = sentencia
-            else:
-                hoja_actual.update_cell(2, 8, sentencia)
+# Extraer disparos pendientes para enviarlos al motor de audio JS
+disparos_ahora = list(st.session_state.cola_disparos)
+st.session_state.cola_disparos = []
 
-    st.markdown(f"""
-        <div class="sentencia-box">
-            <strong>🔨 VEREDICTO: {veredicto_final}</strong><br><br>
-            "{sentencia}"
-        </div>
-    """, unsafe_allow_html=True)
+disparos_json = json.dumps(disparos_ahora)
+genero_js = st.session_state.genero
+bpm_js = st.session_state.bpm
 
-    # Reproducir voz del Juez una sola vez por caso
-    if not st.session_state.get("audio_reproducido", False):
-        asyncio.run(generar_audio_juez(sentencia))
-        reproducir_audio_oculto("sentencia.mp3")
-        st.session_state["audio_reproducido"] = True
+# --- MOTOR DE AUDIO WEB AUDIO API + CAJA DE RITMOS VISUAL ---
+drum_machine_html = f"""
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+  body {{
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    color: #fff;
+  }}
+  .container {{
+    background: #121225;
+    border: 1px solid #2b2b52;
+    border-radius: 16px;
+    padding: 16px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+  }}
+  .controls {{
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 14px;
+    gap: 10px;
+  }}
+  .btn-play {{
+    background: linear-gradient(90deg, #00f2fe, #4facfe);
+    color: #050510;
+    border: none;
+    padding: 10px 20px;
+    border-radius: 25px;
+    font-weight: 800;
+    font-size: 14px;
+    cursor: pointer;
+    letter-spacing: 1px;
+  }}
+  .btn-play.playing {{
+    background: linear-gradient(90deg, #ff007f, #ff5e62);
+    color: #fff;
+  }}
+  .row {{
+    display: grid;
+    grid-template-columns: 110px repeat(8, 1fr);
+    gap: 6px;
+    align-items: center;
+    margin-bottom: 8px;
+  }}
+  .label {{
+    font-size: 12px;
+    font-weight: 700;
+    color: #c8c8e8;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }}
+  .pad {{
+    height: 36px;
+    border-radius: 8px;
+    background: #1e1e38;
+    border: 1px solid #30305a;
+    cursor: pointer;
+    transition: transform 0.08s, background 0.1s, box-shadow 0.1s;
+  }}
+  .pad.active.kick   {{ background: #00f2fe; box-shadow: 0 0 12px #00f2fe88; }}
+  .pad.active.snare  {{ background: #ff007f; box-shadow: 0 0 12px #ff007f88; }}
+  .pad.active.hihat  {{ background: #f7b731; box-shadow: 0 0 12px #f7b73188; }}
+  .pad.active.bass   {{ background: #9b59b6; box-shadow: 0 0 12px #9b59b688; }}
+  .pad.active.melody {{ background: #2ecc71; box-shadow: 0 0 12px #2ecc7188; }}
+  .pad.now {{
+    transform: scale(1.12);
+    border: 2px solid #ffffff;
+  }}
+  .legend {{
+    margin-top: 14px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    font-size: 11px;
+    color: #a8a8d0;
+    text-align: center;
+  }}
+  .legend div {{
+    background: #1a1a32;
+    padding: 6px;
+    border-radius: 8px;
+    border: 1px solid #2b2b52;
+  }}
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="controls">
+    <button id="playBtn" class="btn-play" onclick="togglePlay()">▶ INICIAR AUDIO</button>
+    <span id="statusText" style="font-size:12px;color:#00f2fe;font-weight:700;">
+      Kit: {genero_js.upper()} • {bpm_js} BPM
+    </span>
+  </div>
 
-# 5. GUÍA DE PARTICIPACIÓN PARA EL PÚBLICO
-st.markdown("""
-    <div class="guia-regalos">
-        💬 <b>!confieso [historia]</b> para subir a juicio<br>
-        🗳️ Vota gratis: <b>!culpable</b> o <b>!inocente</b><br>
-        🌹 <b>Rosa</b> = +10 Inocente | 🍦 <b>Helado/GG</b> = +100 Culpable | 🧢 <b>Gorra</b> = +20s Extra
-    </div>
-""", unsafe_allow_html=True)
+  <div id="grid"></div>
 
-# --- AUTO-REFRESCO CADA 2 SEGUNDOS MIENTRAS EL JUICIO ESTÉ ACTIVO ---
-if restante > 0:
-    time.sleep(2)
+  <div class="legend">
+    <div>🌹 Rosa: Kick</div>
+    <div>❤️ Corazón: Snare</div>
+    <div>🏋️ Pesa: Hi-Hat</div>
+    <div>🧢 Gorra: Bajo</div>
+    <div>🍦 Helado: Melodía</div>
+    <div>🌌 Galaxia: DROP</div>
+  </div>
+</div>
+
+<script>
+const GENERO = "{genero_js}";
+const BPM = {bpm_js};
+const DISPAROS = {disparos_json};
+
+// Patrones base por género (8 pasos)
+const PATRONES = {{
+  dembow: {{
+    kick:   [1,0,0,0, 1,0,0,0],
+    snare:  [0,0,1,0, 0,0,1,0],
+    hihat:  [1,1,1,1, 1,1,1,1],
+    bass:   [1,0,0,1, 0,0,1,0],
+    melody: [0,0,1,0, 0,0,0,1]
+  }},
+  salsa: {{
+    kick:   [1,0,0,1, 0,0,1,0],
+    snare:  [0,1,0,0, 1,0,1,0],
+    hihat:  [1,0,1,1, 0,1,1,0],
+    bass:   [1,0,0,1, 0,1,0,0],
+    melody: [0,1,0,1, 0,0,1,0]
+  }},
+  vallenato: {{
+    kick:   [1,0,1,0, 1,0,0,0],
+    snare:  [0,0,0,1, 0,0,1,0],
+    hihat:  [1,1,0,1, 1,1,0,1],
+    bass:   [1,0,0,0, 1,0,1,0],
+    melody: [1,0,1,0, 0,1,1,0]
+  }}
+}};
+
+const TRACKS = [
+  {{ id: "kick",   name: "Bombo (Kick)" }},
+  {{ id: "snare",  name: "Caja (Snare)" }},
+  {{ id: "hihat",  name: "Hi-Hat / Clave" }},
+  {{ id: "bass",   name: "Bajo / Tumbao" }},
+  {{ id: "melody", name: "Melodía" }}
+];
+
+// Recuperar o inicializar patrón
+const storageKey = "beat_grid_" + GENERO;
+let state = JSON.parse(localStorage.getItem(storageKey) || "null");
+if (!state) {{
+  state = JSON.parse(JSON.stringify(PATRONES[GENERO]));
+}}
+
+// Aplicar disparos entrantes de regalos de TikTok
+if (DISPAROS.length > 0) {{
+  DISPAROS.forEach(pista => {{
+    if (pista === "drop") {{
+      // Llena la pista de energía
+      TRACKS.forEach(t => {{
+        for (let i = 0; i < 8; i++) {{
+          if (Math.random() > 0.35) state[t.id][i] = 1;
+        }}
+      }});
+    }} else if (state[pista]) {{
+      const step = Math.floor(Math.random() * 8);
+      state[pista][step] = 1;
+    }}
+  }});
+  localStorage.setItem(storageKey, JSON.stringify(state));
+}}
+
+// Renderizar cuadrícula
+const gridEl = document.getElementById("grid");
+function renderGrid(currentStep = -1) {{
+  gridEl.innerHTML = "";
+  TRACKS.forEach(t => {{
+    const row = document.createElement("div");
+    row.className = "row";
+    const lbl = document.createElement("div");
+    lbl.className = "label";
+    lbl.textContent = t.name;
+    row.appendChild(lbl);
+
+    for (let i = 0; i < 8; i++) {{
+      const pad = document.createElement("div");
+      pad.className = "pad " + t.id + (state[t.id][i] ? " active" : "") + (i === currentStep ? " now" : "");
+      pad.onclick = () => {{
+        state[t.id][i] = state[t.id][i] ? 0 : 1;
+        localStorage.setItem(storageKey, JSON.stringify(state));
+        if (state[t.id][i]) playSound(t.id);
+        renderGrid(currentStep);
+      }};
+      row.appendChild(pad);
+    }}
+    gridEl.appendChild(row);
+  }});
+}}
+renderGrid();
+
+// Sintetizador Web Audio API
+let audioCtx = null;
+function initAudio() {{
+  if (!audioCtx) {{
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  }}
+  if (audioCtx.state === "suspended") audioCtx.resume();
+}}
+
+function playSound(type) {{
+  if (!audioCtx) return;
+  const now = audioCtx.currentTime;
+
+  if (type === "kick") {{
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.frequency.setValueAtTime(GENERO === "dembow" ? 155 : 130, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.12);
+    gain.gain.setValueAtTime(0.9, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.18);
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.start(now); osc.stop(now + 0.19);
+  }}
+  else if (type === "snare") {{
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(GENERO === "salsa" ? 260 : 210, now);
+    gain.gain.setValueAtTime(0.45, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.12);
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.start(now); osc.stop(now + 0.13);
+  }}
+  else if (type === "hihat") {{
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = "square";
+    osc.frequency.setValueAtTime(GENERO === "salsa" ? 880 : 1200, now);
+    gain.gain.setValueAtTime(0.12, now);
+    gain.gain.exponentialRampToValueAtTime(0.005, now + 0.05);
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.start(now); osc.stop(now + 0.06);
+  }}
+  else if (type === "bass") {{
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = "sawtooth";
+    const freqs = {{ dembow: 65, salsa: 82, vallenato: 73 }};
+    osc.frequency.setValueAtTime(freqs[GENERO] || 65, now);
+    gain.gain.setValueAtTime(0.32, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.22);
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.start(now); osc.stop(now + 0.23);
+  }}
+  else if (type === "melody") {{
+    const notes = {{
+      dembow:    [392, 440, 523, 587],
+      salsa:     [330, 392, 494, 587],
+      vallenato: [294, 370, 440, 587]
+    }};
+    const list = notes[GENERO] || notes.dembow;
+    const freq = list[Math.floor(Math.random() * list.length)];
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = GENERO === "vallenato" ? "sawtooth" : "sine";
+    osc.frequency.setValueAtTime(freq, now);
+    gain.gain.setValueAtTime(0.2, now);
+    gain.gain.exponentialRampToValueAtTime(0.005, now + 0.25);
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.start(now); osc.stop(now + 0.26);
+  }}
+}}
+
+let playing = false;
+let timer = null;
+let step = 0;
+
+function tick() {{
+  TRACKS.forEach(t => {{
+    if (state[t.id][step]) playSound(t.id);
+  }});
+  renderGrid(step);
+  step = (step + 1) % 8;
+}}
+
+function togglePlay() {{
+  initAudio();
+  const btn = document.getElementById("playBtn");
+  if (!playing) {{
+    playing = true;
+    btn.textContent = "⏹ DETENER BEAT";
+    btn.classList.add("playing");
+    const stepMs = (60 / BPM) * 500;
+    tick();
+    timer = setInterval(tick, stepMs);
+  }} else {{
+    playing = false;
+    btn.textContent = "▶ INICIAR AUDIO";
+    btn.classList.remove("playing");
+    clearInterval(timer);
+    renderGrid(-1);
+  }}
+}}
+</script>
+</body>
+</html>
+"""
+
+components.html(drum_machine_html, height=400, scrolling=False)
+
+# Historial reciente en pantalla
+if st.session_state.historial:
+    st.markdown("#### 🧾 Últimos aportes del chat")
+    for h in st.session_state.historial:
+        st.markdown(f"- {h}", unsafe_allow_html=True)
+
+# Auto-refresh para escuchar regalos de Sheets sin bloquear el audio
+if auto_refresh and ws is not None:
+    time.sleep(intervalo)
     st.rerun()
